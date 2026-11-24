@@ -25,6 +25,7 @@ NC='\033[0m'
 
 DPMS_SCRIPT="$REPO_ROOT/config/hypr/scripts/DpmsControl.sh"
 LOCK_SCRIPT="$REPO_ROOT/config/hypr/scripts/LockScreen.sh"
+POWER_ACTION_SCRIPT="$REPO_ROOT/config/hypr/scripts/PowerAction.sh"
 HYPRIDLE_CONF="$REPO_ROOT/config/hypr/hypridle.conf"
 HYPRLOCK_CONF="$REPO_ROOT/config/hypr/hyprlock.conf"
 HYPRLAND_LUA="$REPO_ROOT/config/hypr/hyprland.lua"
@@ -44,7 +45,7 @@ cleanup_dpms_suite() {
 }
 trap cleanup_dpms_suite EXIT
 
-TOTAL_TESTS=45
+TOTAL_TESTS=49
 echo -e "${BLUE}${BOLD}:: [Test Suite] DPMS & Idle/Wake Stability${NC}"
 echo "1..${TOTAL_TESTS}"
 
@@ -277,10 +278,19 @@ check_hyprlock_pamfail() {
 }
 
 check_pre_sleep_lock_wiring() {
+    local wlogout_css="$REPO_ROOT/config/wlogout/style.css"
+    local wlogout_sh="$REPO_ROOT/config/hypr/scripts/Wlogout.sh"
+    ! grep -q '\\"' "$WLOGOUT_LAYOUT" && \
+    ! grep -q '#hibernate' "$wlogout_css" && \
+    grep -q -- '-b 5' "$wlogout_sh" && ! grep -q -- '-b 6' "$wlogout_sh" && \
     jq -se '
-        (.[] | select(.label=="suspend") | .action | test("LockScreen\\.sh.*--lock-and-wait\\s*&&\\s*systemctl suspend")) and
-        (.[] | select(.label=="hibernate") | .action | test("LockScreen\\.sh.*--lock-and-wait\\s*&&\\s*systemctl hibernate"))
+        ([.[] | .label] | sort == ["lock","logout","reboot","shutdown","suspend"]) and
+        (.[] | select(.label=="suspend") | .action | test("PowerAction\\.sh\\s+suspend")) and
+        (all(.[]; (.action | type == "string") and (.action | test("\\\\\"") | not)))
     ' "$WLOGOUT_LAYOUT" >/dev/null && \
+    jq -sr '.[].action' "$WLOGOUT_LAYOUT" | while IFS= read -r act; do
+        /bin/sh -n -c "$act" || exit 1
+    done && \
     grep -qE 'hl\.bind\("XF86Sleep".*LockScreen\.sh --lock-and-wait && systemctl suspend' "$HYPRLAND_LUA" && \
     grep -qE 'XF86Sleep.*LockScreen\.sh --lock-and-wait && systemctl suspend' "$KEYBINDS_CONF"
 }
@@ -301,7 +311,7 @@ assert_check "hypridle.conf enforces inhibit_sleep = 3 and lock_cmd = pidof hypr
 assert_check "hyprlock.conf exposes \$PAMFAIL in fail_text" \
     "check_hyprlock_pamfail"
 
-assert_check "wlogout suspend/hibernate, hyprland.lua XF86Sleep, and keybinds.conf XF86Sleep invoke LockScreen.sh --lock-and-wait before sleep" \
+assert_check "wlogout uses 5 balanced buttons (-b 5, no hibernate, no \\\" escapes) + PowerAction.sh suspend, and XF86Sleep locks before suspend" \
     "check_pre_sleep_lock_wiring"
 
 assert_check "waybar/ModulesCustom custom/hypridle on-click-right invokes LockScreen.sh" \
@@ -471,8 +481,8 @@ assert_check "LockScreen.sh -h/--help exits 0 and unknown flag exits 2" \
 LAUNCH_MAIN="$REPO_ROOT/scripts/launch-daemons.sh"
 LAUNCH_HYPR="$REPO_ROOT/config/hypr/scripts/launch-daemons.sh"
 
-assert_check "scripts/launch-daemons.sh and config/hypr/scripts/launch-daemons.sh exist, pass bash -n, and match identically" \
-    "[ -x '$LAUNCH_MAIN' ] && [ -x '$LAUNCH_HYPR' ] && bash -n '$LAUNCH_MAIN' && cmp -s '$LAUNCH_MAIN' '$LAUNCH_HYPR'"
+assert_check "scripts/launch-daemons.sh and config/hypr/scripts/launch-daemons.sh wrapper exist, pass bash -n, and delegate cleanly" \
+    "[ -x '$LAUNCH_MAIN' ] && [ -x '$LAUNCH_HYPR' ] && bash -n '$LAUNCH_MAIN' && bash -n '$LAUNCH_HYPR' && grep -q 'scripts/launch-daemons.sh' '$LAUNCH_HYPR'"
 
 LD_SANDBOX="$TMP_ROOT/launch_daemons"
 LD_HOME="$LD_SANDBOX/home"
@@ -836,9 +846,10 @@ assert_check "Tak0-Per-Window-Switch.sh --listener enforces singleton process wi
 AUTO_MAIN="$REPO_ROOT/config/hypr/scripts/Tak0-Autodispatch.sh"
 AUTO_USER="$REPO_ROOT/config/hypr/UserScripts/Tak0-Autodispatch.sh"
 AUTO_SANDBOX="$TMP_ROOT/autodispatch"
-mkdir -p "$AUTO_SANDBOX/bin"
-cp "$AUTO_USER" "$AUTO_SANDBOX/Tak0-Autodispatch.sh"
-chmod +x "$AUTO_SANDBOX/Tak0-Autodispatch.sh"
+mkdir -p "$AUTO_SANDBOX/bin" "$AUTO_SANDBOX/scripts" "$AUTO_SANDBOX/UserScripts"
+cp "$AUTO_MAIN" "$AUTO_SANDBOX/scripts/Tak0-Autodispatch.sh"
+cp "$AUTO_USER" "$AUTO_SANDBOX/UserScripts/Tak0-Autodispatch.sh"
+chmod +x "$AUTO_SANDBOX/scripts/Tak0-Autodispatch.sh" "$AUTO_SANDBOX/UserScripts/Tak0-Autodispatch.sh"
 
 cat <<'EOF' > "$AUTO_SANDBOX/bin/hyprctl"
 #!/usr/bin/env bash
@@ -861,13 +872,13 @@ chmod +x "$AUTO_SANDBOX/bin/hyprctl" "$AUTO_SANDBOX/bin/mockapp"
 test_autodispatch_jq_safety() {
     local auto_log="$AUTO_SANDBOX/hyprctl.log"
     : > "$auto_log"
-    cmp -s "$AUTO_MAIN" "$AUTO_USER" && \
+    bash -n "$AUTO_USER" && grep -q 'scripts/Tak0-Autodispatch.sh' "$AUTO_USER" && \
     AUTO_LOG="$auto_log" PATH="$AUTO_SANDBOX/bin:$ORIG_PATH" \
-        bash "$AUTO_SANDBOX/Tak0-Autodispatch.sh" "mockapp|Firefox" "3" </dev/null >/dev/null 2>&1 && \
+        bash "$AUTO_SANDBOX/UserScripts/Tak0-Autodispatch.sh" "mockapp|Firefox" "3" </dev/null >/dev/null 2>&1 && \
     grep -q "address:0xaaa111" "$auto_log" && \
     ! grep -q "0xbbb222" "$auto_log"
 }
-assert_check "Tak0-Autodispatch.sh matches scripts/UserScripts parity and selects first() address safely via jq" \
+assert_check "Tak0-Autodispatch.sh UserScripts shim delegates cleanly and selects first() address safely via jq" \
     "test_autodispatch_jq_safety"
 
 # ------------------------------------------------------------------------------
@@ -909,11 +920,20 @@ chmod +x "$RB_BIN/hyprctl"
 test_rainbow_borders() {
     local rb_log="$RB_SANDBOX/hyprctl.log"
     : > "$rb_log"
-    cmp -s "$RB_SCRIPTS" "$RB_USER" && \
-    HOME="$RB_HOME" RB_LOG="$rb_log" PATH="$RB_BIN:$ORIG_PATH" bash "$RB_SCRIPTS" && \
-    grep -q "0xff445566 0xff102030 0xff112233 0xffAABBCC" "$rb_log"
+    mkdir -p "$RB_SANDBOX/scripts" "$RB_SANDBOX/UserScripts"
+    cp "$RB_SCRIPTS" "$RB_SANDBOX/scripts/RainbowBorders.sh"
+    cp "$RB_USER" "$RB_SANDBOX/UserScripts/RainbowBorders.sh"
+    chmod +x "$RB_SANDBOX/scripts/RainbowBorders.sh" "$RB_SANDBOX/UserScripts/RainbowBorders.sh"
+
+    HOME="$RB_HOME" RB_LOG="$rb_log" PATH="$RB_BIN:$ORIG_PATH" bash "$RB_SANDBOX/UserScripts/RainbowBorders.sh" && \
+    grep -q "0xff445566 0xff102030 0xff112233 0xffAABBCC" "$rb_log" && \
+    : > "$rb_log" && \
+    sed -i 's/^EFFECT_TYPE=.*/EFFECT_TYPE="rainbow"/' "$RB_SANDBOX/UserScripts/RainbowBorders.sh" && \
+    HOME="$RB_HOME" RB_LOG="$rb_log" PATH="$RB_BIN:$ORIG_PATH" bash "$RB_SANDBOX/UserScripts/RainbowBorders.sh" && \
+    grep -qE "0xff[0-9a-f]{6}.*270deg" "$rb_log" && \
+    ! grep -q "0xff445566 0xff102030 0xff112233 0xffAABBCC" "$rb_log"
 }
-assert_check "RainbowBorders.sh normalizes wallust rgb(RRGGBB), #RRGGBB, and rgb(r,g,b) into 0xffRRGGBB gradient output" \
+assert_check "RainbowBorders.sh UserScripts shim preserves EFFECT_TYPE switching and normalizes Wallust colors" \
     "test_rainbow_borders"
 
 # ------------------------------------------------------------------------------
@@ -1503,6 +1523,79 @@ EOF
 }
 assert_check "hyprland.lua applies float blur/opacity from UserDecorations.conf and loads yusei-decorations.lua after media rules" \
     "test_yusei_decorations_lua_override_precedence"
+
+# ------------------------------------------------------------------------------
+# 46-49. PowerAction.sh Suspend-Only Preflight, Lock-Before-Sleep & Guards
+# ------------------------------------------------------------------------------
+PA_SANDBOX="$TMP_ROOT/power_action"
+PA_BIN="$PA_SANDBOX/bin"
+PA_STATE="$PA_SANDBOX/state"
+PA_HOME="$PA_SANDBOX/home"
+mkdir -p "$PA_BIN" "$PA_STATE" "$PA_HOME"
+
+cat <<'EOF' > "$PA_STATE/mock_lock.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+echo "lock:$*" >> "${PA_EVENT_LOG:?}"
+if [[ "${MOCK_LOCK_FAIL:-0}" == "1" ]]; then
+    exit 1
+fi
+exit 0
+EOF
+chmod +x "$PA_STATE/mock_lock.sh"
+
+cat <<'EOF' > "$PA_BIN/systemctl"
+#!/usr/bin/env bash
+set -euo pipefail
+echo "systemctl:$*" >> "${PA_EVENT_LOG:?}"
+exit 0
+EOF
+
+cat <<'EOF' > "$PA_BIN/notify-send"
+#!/usr/bin/env bash
+set -euo pipefail
+echo "notify:$*" >> "${PA_EVENT_LOG:?}"
+exit 0
+EOF
+
+chmod +x "$PA_BIN/systemctl" "$PA_BIN/notify-send"
+
+cat <<'EOF' > "$PA_STATE/sys_state"
+freeze mem
+EOF
+
+run_power_action_mocked() {
+    : > "$PA_STATE/events.log"
+    HOME="$PA_HOME" \
+    PATH="$PA_BIN:$ORIG_PATH" \
+    PA_EVENT_LOG="$PA_STATE/events.log" \
+    YUSEI_POWER_LOCK_SCRIPT="$PA_STATE/mock_lock.sh" \
+    YUSEI_POWER_SYS_STATE="$PA_STATE/sys_state" \
+    YUSEI_PRELOCK_SETTLE_DELAY="0" \
+    "$@"
+}
+
+assert_check "PowerAction.sh exists, is executable, passes bash -n, -h/--help exits 0, hibernate and bad actions exit 2" \
+    "[ -x '$POWER_ACTION_SCRIPT' ] && bash -n '$POWER_ACTION_SCRIPT' && \
+     bash '$POWER_ACTION_SCRIPT' -h >/dev/null && \
+     bash '$POWER_ACTION_SCRIPT' --help >/dev/null && \
+     (rc=0; bash '$POWER_ACTION_SCRIPT' hibernate >/dev/null 2>&1 || rc=\$?; [ \"\$rc\" -eq 2 ]) && \
+     (rc=0; bash '$POWER_ACTION_SCRIPT' invalid-act >/dev/null 2>&1 || rc=\$?; [ \"\$rc\" -eq 2 ])"
+
+assert_check "PowerAction.sh suspend locks via LockScreen.sh --lock-and-wait strictly BEFORE systemctl suspend" \
+    "run_power_action_mocked env YUSEI_POWER_CAN_SUSPEND=yes bash '$POWER_ACTION_SCRIPT' suspend >/dev/null 2>&1 && \
+     [ \"\$(sed -n '1p' '$PA_STATE/events.log')\" = 'lock:--lock-and-wait' ] && \
+     [ \"\$(sed -n '2p' '$PA_STATE/events.log')\" = 'systemctl:suspend' ]"
+
+assert_check "PowerAction.sh suspend aborts safely without calling systemctl when LockScreen.sh fails" \
+    "(rc=0; run_power_action_mocked env YUSEI_POWER_CAN_SUSPEND=yes MOCK_LOCK_FAIL=1 bash '$POWER_ACTION_SCRIPT' suspend >/dev/null 2>&1 || rc=\$?; \
+      [ \"\$rc\" -eq 1 ] && grep -q '^lock:--lock-and-wait$' '$PA_STATE/events.log' && \
+      ! grep -q '^systemctl:' '$PA_STATE/events.log' && grep -q '^notify:' '$PA_STATE/events.log')"
+
+assert_check "PowerAction.sh suspend notifies and aborts WITHOUT locking when CanSuspend=no" \
+    "(rc=0; run_power_action_mocked env YUSEI_POWER_CAN_SUSPEND=no bash '$POWER_ACTION_SCRIPT' suspend >/dev/null 2>&1 || rc=\$?; \
+      [ \"\$rc\" -eq 1 ] && ! grep -q '^lock:' '$PA_STATE/events.log' && \
+      ! grep -q '^systemctl:' '$PA_STATE/events.log' && grep -q '^notify:' '$PA_STATE/events.log')"
 
 export HOME="$ORIG_HOME"
 export PATH="$ORIG_PATH"

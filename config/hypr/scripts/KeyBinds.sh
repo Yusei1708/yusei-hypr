@@ -11,9 +11,6 @@ if pidof rofi > /dev/null; then
 fi
 
 # define the config files
-keybinds_conf="$HOME/.config/hypr/configs/Keybinds.conf"
-user_keybinds_conf="$HOME/.config/hypr/UserConfigs/UserKeybinds.conf"
-laptop_conf="$HOME/.config/hypr/UserConfigs/Laptops.conf"
 rofi_theme="$HOME/.config/rofi/config-keybinds.rasi"
 msg='☣️ NOTE ☣️: Clicking with Mouse or Pressing ENTER will have NO function'
 
@@ -22,8 +19,6 @@ files=()
 for kconf in "$HOME/.config/hypr/userprefs.lua" \
              "$HOME/.config/hypr/hyprland.lua" \
              "$HOME/.config/hypr/keybinds.conf" \
-             "$HOME/.config/hypr/configs/Keybinds.conf" \
-             "$HOME/.config/hypr/configs/Laptops.conf" \
              "$HOME/.config/hypr/Laptops.conf" \
              "$HOME/.config/hypr/UserConfigs/Laptops.conf" \
              "$HOME/.config/hypr/UserConfigs/UserKeybinds.conf"; do

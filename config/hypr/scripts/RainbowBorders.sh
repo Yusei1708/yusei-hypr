@@ -12,7 +12,7 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
 fi
 
 # Possible values: "wallust_random", "rainbow", "gradient_flow"
-EFFECT_TYPE="gradient_flow"
+EFFECT_TYPE="${EFFECT_TYPE:-gradient_flow}"
 
 
 WALLUST_COLORS_SOURCE="$HOME/.config/hypr/wallust/wallust-hyprland.conf"

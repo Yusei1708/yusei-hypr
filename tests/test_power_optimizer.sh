@@ -95,8 +95,9 @@ assert_check "scripts/power-optimizer.sh exists and is executable" $?
 [ -f "$HYPR_OPTIMIZER_SCRIPT" ] && [ -x "$HYPR_OPTIMIZER_SCRIPT" ]
 assert_check "config/hypr/scripts/power-optimizer.sh exists and is executable" $?
 
-cmp -s "$OPTIMIZER_SCRIPT" "$HYPR_OPTIMIZER_SCRIPT"
-assert_check "scripts/power-optimizer.sh and config/hypr/scripts/power-optimizer.sh are perfectly identical" $?
+grep -q 'scripts/power-optimizer.sh' "$HYPR_OPTIMIZER_SCRIPT" && \
+    cmp -s <(bash "$OPTIMIZER_SCRIPT" --help) <(bash "$HYPR_OPTIMIZER_SCRIPT" --help)
+assert_check "config/hypr/scripts/power-optimizer.sh delegates cleanly to canonical scripts/power-optimizer.sh" $?
 
 # ------------------------------------------------------------------------------
 # 2. CLI Help & Dry-Run Safety

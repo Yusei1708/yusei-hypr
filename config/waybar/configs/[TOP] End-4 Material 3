@@ -131,6 +131,6 @@
     "custom/power": {
         "format": "⏻",
         "tooltip": false,
-        "on-click": "wlogout || rofi -show power-menu"
+        "on-click": "$HOME/.config/hypr/scripts/Wlogout.sh"
     }
 }

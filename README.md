@@ -240,7 +240,7 @@ yusei-hypr/
     │   ├── kitty-themes/       # 170+ curated Kitty themes (Catppuccin, Gruvbox, TokyoNight, etc.)
     │   └── theme.conf          # Dynamic color palette tokens
     ├── wlogout/                # Material 3 Power & Session Menu
-    │   ├── layout              # Lock, Logout, Suspend, Hibernate, Reboot, Shutdown
+    │   ├── layout              # Lock, Logout, Suspend, Reboot, Shutdown
     │   ├── style.css           # Glassmorphism & dynamic colors
     │   └── icons/              # Session action vector icons
     ├── Kvantum/                # Kvantum SVG-based Qt widget theme engine

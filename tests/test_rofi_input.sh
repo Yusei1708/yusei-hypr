@@ -29,9 +29,7 @@ NC='\033[0m'
 ROFI_WRAPPER="$REPO_ROOT/bin/rofi"
 HYPRLAND_LUA="$REPO_ROOT/config/hypr/hyprland.lua"
 KEYBINDS_CONF="$REPO_ROOT/config/hypr/keybinds.conf"
-LEGACY_KEYBINDS_CONF="$REPO_ROOT/config/hypr/configs/Keybinds.conf"
-WINDOW_RULES="$REPO_ROOT/config/hypr/configs/WindowRules.conf"
-WINDOW_RULES_V3="$REPO_ROOT/config/hypr/configs/WindowRules-config-v3.conf"
+RULES_CONF="$REPO_ROOT/config/hypr/rules.conf"
 STARTUP_APPS="$REPO_ROOT/config/hypr/UserConfigs/Startup_Apps.conf"
 PARSER_PY="$REPO_ROOT/config/hypr/scripts/keybinds_parser.py"
 
@@ -159,16 +157,13 @@ assert_check "hyprland.lua passes luac -p and configures release binds, PATH pre
 check_conf_files() {
     grep -qE '^binddr = \$mainMod, D, app launcher, exec, pkill -x rofi \|\| rofi ' "$KEYBINDS_CONF"
     grep -qE '^binddr = \$mainMod CTRL, S, window switcher, exec, rofi -show window' "$KEYBINDS_CONF"
-    grep -qE '^binddr = \$mainMod, D, app launcher, exec, pkill -x rofi \|\| rofi ' "$LEGACY_KEYBINDS_CONF"
-    grep -qE '^binddr = \$mainMod CTRL, S, window switcher, exec, rofi -show window' "$LEGACY_KEYBINDS_CONF"
-    grep -q '^layerrule = match:namespace rofi, ignore_alpha 0.5' "$WINDOW_RULES"
-    ! grep -q '^layerrule = match:namespace rofi, no_anim on' "$WINDOW_RULES"
-    grep -q '^layerrule = match:namespace rofi, ignore_alpha 0.5' "$WINDOW_RULES_V3"
-    ! grep -q '^layerrule = match:namespace rofi, no_anim on' "$WINDOW_RULES_V3"
+    grep -q '^layerrule = match:namespace rofi, ignore_alpha 0.5' "$RULES_CONF"
+    ! grep -q '^layerrule = match:namespace rofi, no_anim on' "$RULES_CONF"
     ! grep -qE '^[[:space:]]*exec-once[[:space:]]*=[[:space:]]*fcitx5' "$STARTUP_APPS"
+    [ ! -d "$REPO_ROOT/config/hypr/configs" ]
 }
 
-assert_check "keybinds.conf, Keybinds.conf, WindowRules*.conf, and Startup_Apps.conf match Rofi IME stability policy" \
+assert_check "keybinds.conf, rules.conf, and Startup_Apps.conf match Rofi IME stability policy (and legacy configs/ removed)" \
     "check_conf_files"
 
 check_parser_compat() {

@@ -5,6 +5,18 @@
     "keybind" : "l"
 }
 {
+    "label" : "logout",
+    "action" : "hyprctl dispatch 'hl.dsp.exit()' 2>/dev/null || hyprctl dispatch exit 0",
+    "text" : "Logout",
+    "keybind" : "e"
+}
+{
+    "label" : "suspend",
+    "action" : "$HOME/.config/hypr/scripts/PowerAction.sh suspend",
+    "text" : "Suspend",
+    "keybind" : "u"
+}
+{
     "label" : "reboot",
     "action" : "systemctl reboot",
     "text" : "Reboot",
@@ -15,22 +27,4 @@
     "action" : "systemctl poweroff",
     "text" : "Shutdown",
     "keybind" : "s"
-}
-{
-    "label" : "logout",
-    "action" : "hyprctl dispatch 'hl.dsp.exit()' 2>/dev/null || hyprctl dispatch exit 0",
-    "text" : "Logout",
-    "keybind" : "e"
-}
-{
-    "label" : "suspend",
-    "action" : "\"$HOME/.config/hypr/scripts/LockScreen.sh\" --lock-and-wait && systemctl suspend",
-    "text" : "Suspend",
-    "keybind" : "u"
-}
-{
-    "label" : "hibernate",
-    "action" : "\"$HOME/.config/hypr/scripts/LockScreen.sh\" --lock-and-wait && systemctl hibernate",
-    "text" : "Hibernate",
-    "keybind" : "h"
 }
