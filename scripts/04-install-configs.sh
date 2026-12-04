@@ -15,7 +15,7 @@ NC='\033[0m'
 YUSEI_CONFIG_DIRS=(
     "hypr" "waybar" "rofi" "kitty" "swaync" "wlogout"
     "fastfetch" "btop" "cava" "swappy" "wallust"
-    "Kvantum" "qt5ct" "qt6ct" "quickshell"
+    "Kvantum" "qt5ct" "qt6ct" "quickshell" "fcitx5"
 )
 
 TMP_PRESERVE=""
@@ -76,6 +76,9 @@ _yusei_is_preserved_rel() {
             ;;
         wallust)
             [[ "$rel" == "wallust.toml" ]] && return 0
+            ;;
+        fcitx5)
+            [[ "$rel" == "conf/unikey.conf" ]] && return 0
             ;;
     esac
     return 1

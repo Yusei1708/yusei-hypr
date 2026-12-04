@@ -42,7 +42,7 @@ if [[ -d "$REAL_HOME/.config" ]]; then
     REAL_CONFIG_MTIME="$(stat -c %Y "$REAL_HOME/.config" 2>/dev/null || true)"
 fi
 
-TOTAL_TESTS=25
+TOTAL_TESTS=28
 echo "1..${TOTAL_TESTS}"
 
 TEST_INDEX=0
@@ -84,6 +84,9 @@ assert_check "Template userprefs.conf contains all 5 required configuration sect
 assert_check "hyprland.conf sources ~/.config/hypr/userprefs.conf as Layer 8" \
     "grep -qE 'source\s*=\s*(~/\.config/hypr/userprefs\.conf|\./userprefs\.conf)' '$HYPRLAND_CONF' 2>/dev/null"
 
+assert_check "Default fcitx5 unikey.conf exists and enables ModifySurroundingText=True" \
+    "[ -f '$REPO_ROOT/config/fcitx5/conf/unikey.conf' ] && grep -qx 'ModifySurroundingText=True' '$REPO_ROOT/config/fcitx5/conf/unikey.conf'"
+
 # ------------------------------------------------------------------------------
 # 2. Config Isolation in Sandbox (Non-destructive Overlay & Preserved Files)
 # ------------------------------------------------------------------------------
@@ -93,7 +96,8 @@ mkdir -p \
     "$MOCK_HOME/.config/hypr/UserScripts" \
     "$MOCK_HOME/.config/waybar/layouts" \
     "$MOCK_HOME/.config/rofi/themes" \
-    "$MOCK_HOME/.config/kitty/kitty-themes"
+    "$MOCK_HOME/.config/kitty/kitty-themes" \
+    "$MOCK_HOME/.config/fcitx5/conf"
 
 CUSTOM_MARKER="MARKER_USERPREFS_SECRET_$(date +%s%N)"
 cat <<EOF > "$MOCK_HOME/.config/hypr/userprefs.conf"
@@ -135,6 +139,11 @@ echo '/* custom_rofi_config_marker */' > "$MOCK_HOME/.config/rofi/config.rasi"
 echo '/* custom_rofi_theme_marker */' > "$MOCK_HOME/.config/rofi/themes/CustomPreset.rasi"
 echo '# custom_kitty_conf_marker' > "$MOCK_HOME/.config/kitty/kitty.conf"
 echo '# custom_kitty_theme_marker' > "$MOCK_HOME/.config/kitty/kitty-themes/CustomPreset.conf"
+cat <<'EOF' > "$MOCK_HOME/.config/fcitx5/conf/unikey.conf"
+# Custom unikey marker
+InputMethod=VNI
+EOF
+echo '# Custom profile marker' > "$MOCK_HOME/.config/fcitx5/profile"
 
 # Execute 04-install-configs.sh with all user XDG dirs isolated inside MOCK_HOME
 assert_check "04-install-configs.sh exits 0 during non-destructive overlay" \
@@ -165,6 +174,11 @@ assert_check "04-install-configs.sh preserves waybar, rofi, and kitty user confi
      grep -q 'custom_kitty_conf_marker' '$MOCK_HOME/.config/kitty/kitty.conf' && \
      grep -q 'custom_kitty_theme_marker' '$MOCK_HOME/.config/kitty/kitty-themes/CustomPreset.conf'"
 
+assert_check "04-install-configs.sh preserves existing fcitx5 unikey.conf and profile" \
+    "grep -q 'Custom unikey marker' '$MOCK_HOME/.config/fcitx5/conf/unikey.conf' && \
+     grep -q 'InputMethod=VNI' '$MOCK_HOME/.config/fcitx5/conf/unikey.conf' && \
+     grep -q 'Custom profile marker' '$MOCK_HOME/.config/fcitx5/profile'"
+
 # Overlay case where pre-existing animations.conf lacks fadeDpms
 mkdir -p "$MOCK_ANIM_HOME/.config/hypr"
 echo "bezier = legacyCurve, 0.2, 0.8, 0.2, 1.0" > "$MOCK_ANIM_HOME/.config/hypr/animations.conf"
@@ -182,6 +196,9 @@ assert_check "04-install-configs.sh exits 0 and creates userprefs.conf from temp
 
 assert_check "04-install-configs.sh installs bundled swww and swww-daemon into ~/.local/bin on clean install" \
     "[ -x '$MOCK_HOME_FRESH/.local/bin/swww' ] && [ -x '$MOCK_HOME_FRESH/.local/bin/swww-daemon' ] && [ -f '$MOCK_HOME_FRESH/.local/share/yusei-hypr/packages/swww-0.9.5-1-x86_64.pkg.tar.zst' ]"
+
+assert_check "04-install-configs.sh deploys fcitx5 unikey.conf with ModifySurroundingText=True on clean install" \
+    "[ -f '$MOCK_HOME_FRESH/.config/fcitx5/conf/unikey.conf' ] && grep -qx 'ModifySurroundingText=True' '$MOCK_HOME_FRESH/.config/fcitx5/conf/unikey.conf'"
 
 # ------------------------------------------------------------------------------
 # 4. Standard Backup Module Tests (scripts/03-backup.sh)
