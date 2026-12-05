@@ -328,6 +328,7 @@ hl.config({
         initial_workspace_tracking = 0, middle_click_paste = false, enable_anr_dialog = true,
         anr_missed_pings = 15, allow_session_lock_restore = true, on_focus_under_fullscreen = 1,
     },
+    ecosystem = { no_update_news = true, no_donation_nag = true },
     xwayland = { enabled = true, force_zero_scaling = true },
     binds = { workspace_back_and_forth = true, allow_workspace_cycles = true, pass_mouse_when_bound = false },
     render = { direct_scanout = 0 },
