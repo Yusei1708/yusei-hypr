@@ -35,6 +35,15 @@ active_ws=$(hyprctl activeworkspace -j 2>/dev/null | jq -r '.id // empty' || tru
 monitor=$(hyprctl monitors -j 2>/dev/null | jq -c 'first(.[] | select(.focused == true))' || true)
 [[ -n "$active_ws" && -n "$monitor" && "$monitor" != "null" ]] || { echo 'Không đọc được workspace/monitor đang dùng.' >&2; exit 0; }
 
+special_ws=$(jq -r '.specialWorkspace.name // empty' <<<"$monitor")
+if [[ -n "$special_ws" && "$special_ws" != "special:scratchpad" ]]; then
+    target_ws="$special_ws"
+    is_special=1
+else
+    target_ws="$active_ws"
+    is_special=0
+fi
+
 read -r mon_x mon_y mon_w mon_h mon_scale mon_name < <(jq -r '[.x,.y,.width,.height,.scale,.name] | @tsv' <<<"$monitor")
 read -r x y width height < <(awk -v x="$mon_x" -v y="$mon_y" -v w="$mon_w" -v h="$mon_h" -v s="$mon_scale" 'BEGIN { if (s <= 0) s=1; w=int(w/s); h=int(h/s); W=int(w*.65); H=int(h*.65); printf "%d %d %d %d\n", int(x+(w-W)/2), int(y+h*.10), W, H }')
 start_y=$((y - height - 50))
@@ -60,14 +69,33 @@ fi
 client=$(hyprctl clients -j 2>/dev/null | jq -c --arg a "$addr" '.[] | select(.address == $a)' || true)
 [[ -n "$client" ]] || { rm -f /tmp/dropdown_terminal_addr; exit 0; }
 ws_name=$(jq -r '.workspace.name // ""' <<<"$client")
+ws_id=$(jq -r '.workspace.id // empty' <<<"$client")
+is_pinned=$(jq -r '.pinned // false' <<<"$client")
 window="address:$addr"
 
-if [[ "$ws_name" == "special:scratchpad" ]]; then
-    log "Showing Kitty on workspace $active_ws"
+is_visible=0
+if (( is_special )); then
+    [[ "$ws_name" == "$target_ws" ]] && is_visible=1
+else
+    if [[ "$ws_name" != special:* ]] && [[ "$is_pinned" == "true" || "$ws_id" == "$active_ws" || "$ws_name" == "$active_ws" ]]; then
+        is_visible=1
+    fi
+fi
+
+if (( ! is_visible )); then
+    log "Showing Kitty on workspace $target_ws"
+    if (( is_special )) && [[ "$is_pinned" == "true" ]]; then
+        dispatch "hl.dsp.window.pin({ window = '$window', action = 'off' })"
+    fi
     dispatch "hl.dsp.window.resize({ window = '$window', x = $width, y = $height, relative = false })"
     dispatch "hl.dsp.window.move({ window = '$window', x = $x, y = $start_y, relative = false })"
-    dispatch "hl.dsp.window.move({ window = '$window', workspace = '$active_ws', follow = true })"
-    dispatch "hl.dsp.window.pin({ window = '$window', action = 'on' })"
+    if (( is_special )); then
+        dispatch "hl.dsp.window.move({ window = '$window', workspace = '$target_ws', follow = false })"
+        dispatch "hl.dsp.focus({ window = '$window' })"
+    else
+        dispatch "hl.dsp.window.move({ window = '$window', workspace = '$target_ws', follow = true })"
+        dispatch "hl.dsp.window.pin({ window = '$window', action = 'on' })"
+    fi
     dispatch "hl.dsp.window.move({ window = '$window', x = $x, y = $y, relative = false })"
 else
     log 'Hiding Kitty in the scratchpad'
@@ -76,7 +104,9 @@ else
     end_y=$((current_y - current_height - 50))
     dispatch "hl.dsp.window.move({ window = '$window', x = $current_x, y = $end_y, relative = false })"
     sleep 0.22
-    dispatch "hl.dsp.window.pin({ window = '$window', action = 'off' })"
+    if [[ "$is_pinned" == "true" ]]; then
+        dispatch "hl.dsp.window.pin({ window = '$window', action = 'off' })"
+    fi
     dispatch "hl.dsp.window.move({ window = '$window', workspace = 'special:scratchpad', follow = false })"
 fi
 printf '%s %s\n' "$addr" "$mon_name" > /tmp/dropdown_terminal_addr
