@@ -720,8 +720,8 @@ for _, op in ipairs({
     hl.window_rule({ match = { tag = op[1] }, opacity = op[2] })
 end
 
--- Prevent dropterm center flash before slide-down
-hl.window_rule({ match = { class = "^(kitty-dropterm)$" }, float = true, no_anim = true })
+-- Native slide-top animation for dropterm (prevents close ghost-border artifact)
+hl.window_rule({ match = { class = "^(kitty-dropterm)$" }, float = true, animation = "slide top" })
 
 -- Layer rules for Waybar, Rofi, SwayNC, and Quickshell overview
 for _, ns in ipairs({
