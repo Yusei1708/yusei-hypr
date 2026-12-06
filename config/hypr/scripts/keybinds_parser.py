@@ -265,7 +265,7 @@ def _eval_lua_expr(expr, env):
     for part in _split_concat_parts(expr):
         if len(part) >= 2 and ((part[0] == '"' and part[-1] == '"') or (part[0] == "'" and part[-1] == "'")):
             pieces.append(part[1:-1])
-        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part):
+        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", part):
             if part in env:
                 pieces.append(str(env[part]))
             else:
@@ -485,13 +485,14 @@ def _extract_calls_in_block(block, env):
 
 
 def _collect_lua_vars(clean_text):
-    """Collect simple top-level local string variable definitions."""
+    """Collect simple top-level local or module-table string variable definitions."""
     env = {
         "home": "$HOME",
+        "C.home": "$HOME",
         "HOME": "$HOME",
         "mainMod": "SUPER",
     }
-    for m in re.finditer(r"^\s*local\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$", clean_text, flags=re.MULTILINE):
+    for m in re.finditer(r"^\s*(?:local\s+|C\.)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$", clean_text, flags=re.MULTILINE):
         var_name = m.group(1)
         rhs = m.group(2).strip()
         if rhs.startswith("function") or rhs.startswith("{") or "os.getenv" in rhs:
@@ -499,6 +500,7 @@ def _collect_lua_vars(clean_text):
         val, ok = _eval_lua_expr(rhs, env)
         if ok:
             env[var_name] = val
+            env[f"C.{var_name}"] = val
     return env
 
 
@@ -594,8 +596,18 @@ def _expand_lua_for_loops(clean_text, base_env):
 def parse_lua_file(file_path):
     """Parse hl.bind / bindCommand / hl.unbind entries from a Hyprland .lua config."""
     with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-        raw_text = f.read()
+        chunks = [f.read()]
 
+    if os.path.basename(file_path) == "hyprland.lua":
+        lua_dir = os.path.join(os.path.dirname(file_path), "lua")
+        if os.path.isdir(lua_dir):
+            for mod in ("helpers.lua", "keybinds.lua"):
+                mod_path = os.path.join(lua_dir, mod)
+                if os.path.isfile(mod_path):
+                    with open(mod_path, "r", encoding="utf-8", errors="ignore") as mf:
+                        chunks.append(mf.read())
+
+    raw_text = "\n".join(chunks)
     clean_text = _strip_lua_comments(raw_text)
     base_env = _collect_lua_vars(clean_text)
     remaining_text, loop_events = _expand_lua_for_loops(clean_text, base_env)

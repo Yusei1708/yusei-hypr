@@ -6,7 +6,7 @@
 
 set -euo pipefail
 
-notif="$HOME/.config/swaync/images/ja.png"
+notif="$HOME/.config/swaync/icons/ja.png"
 layout=$(hyprctl getoption general:layout -j 2>/dev/null | jq -r '.str // empty' || true)
 if [[ -z "$layout" || "$layout" == "null" ]]; then
     layout=$(hyprctl getoption general:layout 2>/dev/null | awk 'NR==1 {print $2}' || echo "dwindle")
@@ -14,25 +14,29 @@ fi
 
 set_layout() {
     local target="$1"
-    if ! hyprctl eval "hl.config({ general = { layout = '$target' } })" >/dev/null 2>&1; then
+    local out
+    out=$(hyprctl eval "hl.config({ general = { layout = '$target' } })" 2>&1 || true)
+    if [[ "$out" != ok* ]]; then
         hyprctl keyword general:layout "$target" >/dev/null 2>&1 || true
     fi
 }
 
 set_bind() {
     local key=$1 dispatcher=$2
-    if ! hyprctl eval "hl.unbind('SUPER + $key')" >/dev/null 2>&1; then
-        hyprctl unbind "SUPER, $key" >/dev/null 2>&1 || true
+    local out
+    out=$(hyprctl eval "hl.unbind('SUPER + $key')" 2>&1 || true)
+    if [[ "$out" != ok* ]]; then
+        hyprctl keyword unbind "SUPER, $key" >/dev/null 2>&1 || true
     fi
-    if ! hyprctl eval "hl.bind('SUPER + $key', $dispatcher)" >/dev/null 2>&1; then
-        :
-    fi
+    hyprctl eval "hl.bind('SUPER + $key', $dispatcher)" >/dev/null 2>&1 || true
 }
 
 set_unbind() {
     local key=$1
-    if ! hyprctl eval "hl.unbind('SUPER + $key')" >/dev/null 2>&1; then
-        hyprctl unbind "SUPER, $key" >/dev/null 2>&1 || true
+    local out
+    out=$(hyprctl eval "hl.unbind('SUPER + $key')" 2>&1 || true)
+    if [[ "$out" != ok* ]]; then
+        hyprctl keyword unbind "SUPER, $key" >/dev/null 2>&1 || true
     fi
 }
 
@@ -48,7 +52,7 @@ if [[ "${1:-}" == "init" ]]; then
         dwindle|*)
             set_bind J 'hl.dsp.window.cycle_next()'
             set_bind K 'hl.dsp.window.cycle_next({ next = false })'
-            hyprctl eval "hl.unbind('SUPER + O')" >/dev/null 2>&1 || hyprctl unbind "SUPER, O" >/dev/null 2>&1 || true
+            set_unbind O
             hyprctl eval "hl.bind('SUPER + O', hl.dsp.layout('togglesplit'))" >/dev/null 2>&1 || true
             ;;
     esac
@@ -61,7 +65,7 @@ case "$layout" in
         set_layout dwindle
         set_bind J 'hl.dsp.window.cycle_next()'
         set_bind K 'hl.dsp.window.cycle_next({ next = false })'
-        hyprctl eval "hl.unbind('SUPER + O')" >/dev/null 2>&1 || hyprctl unbind "SUPER, O" >/dev/null 2>&1 || true
+        set_unbind O
         hyprctl eval "hl.bind('SUPER + O', hl.dsp.layout('togglesplit'))" >/dev/null 2>&1 || true
         notify-send -e -u low -i "$notif" " Dwindle Layout" 2>/dev/null || true
         ;;

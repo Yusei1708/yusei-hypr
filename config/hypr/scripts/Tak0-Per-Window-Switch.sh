@@ -14,7 +14,7 @@
 # This is for changing kb_layouts. Set kb_layout in hyprland.lua or config files.
 
 MAP_FILE="$HOME/.cache/kb_layout_per_window"
-ICON="$HOME/.config/swaync/images/ja.png"
+ICON="$HOME/.config/swaync/icons/ja.png"
 SCRIPT_NAME="$(basename "$0")"
 PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/tak0-per-window.pid"
 
@@ -28,18 +28,25 @@ if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   raw_layouts="$(hyprctl getoption input:kb_layout -j 2>/dev/null | jq -r '.str // empty' 2>/dev/null || true)"
 fi
 
-if [[ -z "$raw_layouts" && -f "$HOME/.config/hypr/hyprland.lua" ]]; then
-  raw_layouts="$(grep -E '^[[:space:]]*kb_layout[[:space:]]*=' "$HOME/.config/hypr/hyprland.lua" 2>/dev/null \
-    | head -n1 \
-    | sed -E 's/^[^=]*=//; s/--.*$//; s/["'"'"'[:space:]]//g; s/,+$//' || true)"
+if [[ -z "$raw_layouts" ]]; then
+  for lua_f in "$HOME/.config/hypr/hyprland.lua" "$HOME/.config/hypr/lua/decorations.lua"; do
+    if [[ -f "$lua_f" ]]; then
+      raw_layouts="$(grep -E '^[[:space:]]*kb_layout[[:space:]]*=' "$lua_f" 2>/dev/null \
+        | head -n1 \
+        | sed -E 's/^[^=]*=//; s/--.*$//; s/["'"'"'[:space:]]//g; s/,+$//' || true)"
+      [[ -n "$raw_layouts" ]] && break
+    fi
+  done
 fi
 
 if [[ -z "$raw_layouts" ]]; then
   for f in "$HOME/.config/hypr/UserConfigs/UserSettings.conf" \
            "$HOME/.config/hypr/hyprland.conf" \
+           "$HOME/.config/hypr/legacy/hyprland.conf" \
            "$HOME/.config/hypr/configs/SystemSettings.conf" \
            "$HOME/.config/hypr/SystemSettings.conf" \
-           "$HOME/.config/hypr/env.conf"; do
+           "$HOME/.config/hypr/env.conf" \
+           "$HOME/.config/hypr/legacy/env.conf"; do
     if [[ -f "$f" ]]; then
       raw_layouts="$(grep -E '^[[:space:]]*kb_layout[[:space:]]*=' "$f" 2>/dev/null \
         | head -n1 \

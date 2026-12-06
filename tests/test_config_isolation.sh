@@ -69,7 +69,7 @@ assert_check() {
 # 1. Template & Source Checks (Static Invariants)
 # ------------------------------------------------------------------------------
 USERPREFS_TEMPLATE="$REPO_ROOT/config/hypr/userprefs.conf"
-HYPRLAND_CONF="$REPO_ROOT/config/hypr/hyprland.conf"
+HYPRLAND_CONF="$REPO_ROOT/config/hypr/legacy/hyprland.conf"
 
 assert_check "Template userprefs.conf exists in config/hypr/" \
     "[ -f '$USERPREFS_TEMPLATE' ]"
@@ -81,8 +81,8 @@ assert_check "Template userprefs.conf contains all 5 required configuration sect
      grep -qi 'Keybindings' '$USERPREFS_TEMPLATE' 2>/dev/null && \
      grep -qiE 'Window|Workspace' '$USERPREFS_TEMPLATE' 2>/dev/null"
 
-assert_check "hyprland.conf sources ~/.config/hypr/userprefs.conf as Layer 8" \
-    "grep -qE 'source\s*=\s*(~/\.config/hypr/userprefs\.conf|\./userprefs\.conf)' '$HYPRLAND_CONF' 2>/dev/null"
+assert_check "legacy/hyprland.conf sources userprefs.conf as Layer 8" \
+    "grep -qE 'source\s*=\s*(~/\.config/hypr/userprefs\.conf|\.\.?/userprefs\.conf)' '$HYPRLAND_CONF' 2>/dev/null"
 
 assert_check "Default fcitx5 unikey.conf exists and enables ModifySurroundingText=True" \
     "[ -f '$REPO_ROOT/config/fcitx5/conf/unikey.conf' ] && grep -qx 'ModifySurroundingText=True' '$REPO_ROOT/config/fcitx5/conf/unikey.conf'"

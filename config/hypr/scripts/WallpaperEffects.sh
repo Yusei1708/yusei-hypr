@@ -17,7 +17,7 @@ focused_monitor=$(hyprctl monitors -j | jq -r '.[] | select(.focused) | .name')
 rofi_theme="$HOME/.config/rofi/config-wallpaper-effect.rasi"
 
 # Directory for swaync
-iDIR="$HOME/.config/swaync/images"
+iDIR="$HOME/.config/swaync/icons"
 iDIRi="$HOME/.config/swaync/icons"
 
 # swww transition config

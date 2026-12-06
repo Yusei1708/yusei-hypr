@@ -26,6 +26,10 @@ read_wallpaper_from_query() {
       cur=$2
       gsub(":", "", cur)
     }
+    /^[A-Za-z0-9_.-]+:/ {
+      cur=$1
+      gsub(":", "", cur)
+    }
     /image:/ && cur==mon {
       sub(/^.*image: /,"")
       print
@@ -81,8 +85,10 @@ ln -sf "$wallpaper_path" "$HOME/.config/hypr/.current_wallpaper" 2>/dev/null || 
 mkdir -p "$(dirname "$wallpaper_current")"
 ln -sf "$wallpaper_path" "$wallpaper_current" 2>/dev/null || cp -f "$wallpaper_path" "$wallpaper_current" || true
 
-# Ensure Ghostty directory exists so Wallust can write target even if Ghostty isn't installed
-mkdir -p "$HOME/.config/ghostty" || true
+# Ensure Ghostty directory exists only if Ghostty is installed or already configured
+if command -v ghostty >/dev/null 2>&1 || [ -d "$HOME/.config/ghostty" ]; then
+  mkdir -p "$HOME/.config/ghostty" || true
+fi
 
 # Run wallust (synchronous, silent) to regenerate templates defined in ~/.config/wallust/wallust.toml
 wallust run -s "$wallpaper_path" 2>/dev/null || true
@@ -98,7 +104,7 @@ fi
 
 # Synchronize Material 3 high-contrast SwayNC palette (without duplicate reload signals)
 if [ -x "$HOME/.local/share/yusei-hypr/scripts/theme-engine.sh" ]; then
-  "$HOME/.local/share/yusei-hypr/scripts/theme-engine.sh" "$wallpaper_path" --no-reload >/dev/null 2>&1 || true
+  "$HOME/.local/share/yusei-hypr/scripts/theme-engine.sh" "$wallpaper_path" --no-reload --skip-wallust >/dev/null 2>&1 || true
 fi
 
 # Single unified reload pass across Kitty, Waybar, SwayNC, and Hyprland

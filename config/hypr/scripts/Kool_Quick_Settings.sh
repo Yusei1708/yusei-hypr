@@ -26,7 +26,7 @@ configs="$HOME/.config/hypr/configs"
 UserConfigs="$HOME/.config/hypr/UserConfigs"
 rofi_theme="$HOME/.config/rofi/config-edit.rasi"
 msg=' ⁉️ Choose what to do ⁉️'
-iDIR="$HOME/.config/swaync/images"
+iDIR="$HOME/.config/swaync/icons"
 scriptsDir="$HOME/.config/hypr/scripts"
 UserScripts="$HOME/.config/hypr/UserScripts"
 
@@ -81,7 +81,7 @@ toggle_rainbow_borders() {
     # Run refresh if available, otherwise apply borders directly
     if [[ -x "$refresh_script" ]]; then
         "$refresh_script" >/dev/null 2>&1 &
-    elif [[ "$current" != "disabled" && -x "$rainbow_script" ]]; then
+    elif [[ "$status" != "disabled" && -x "$rainbow_script" ]]; then
         "$rainbow_script" >/dev/null 2>&1 &
     fi
 
@@ -183,6 +183,11 @@ rainbow_borders_menu() {
         elif [[ -x "$rainbow_script" ]]; then
             "$rainbow_script" >/dev/null 2>&1 &
         fi
+        case "$current" in
+            wallust) current_display="Wallust" ;;
+            rainbow) current_display="Rainbow" ;;
+            *) current_display="$current" ;;
+        esac
         show_info "Rainbow Borders: $current_display enabled."
     fi
 }
@@ -230,15 +235,15 @@ main() {
     
     # Map choices to corresponding files
     case "$choice" in
-    	"Edit User Defaults") file="$UserConfigs/01-UserDefaults.conf" ;;
+        "Edit User Defaults") file="$UserConfigs/01-UserDefaults.conf" ;;
         "Edit User ENV variables") file="$UserConfigs/ENVariables.conf" ;;
-        "Edit User Keybinds") file="$UserConfigs/UserKeybinds.conf" ;;
+        "Edit User Keybinds") file="$HOME/.config/hypr/userprefs.lua" ;;
         "Edit User Startup Apps (overlay)") file="$UserConfigs/Startup_Apps.conf" ;;
-        "Edit User Window Rules (overlay)") file="$UserConfigs/WindowRules.conf" ;;
-        "Edit User Settings") file="$UserConfigs/UserSettings.conf" ;;
-        "Edit User Decorations") file="$UserConfigs/UserDecorations.conf" ;;
-        "Edit User Animations") file="$UserConfigs/UserAnimations.conf" ;;
-        "Edit User Laptop Settings") file="$UserConfigs/Laptops.conf" ;;
+        "Edit User Window Rules (overlay)") file="$HOME/.config/hypr/userprefs.lua" ;;
+        "Edit User Settings") file="$HOME/.config/hypr/userprefs.lua" ;;
+        "Edit User Decorations") file="$HOME/.config/hypr/userprefs.lua" ;;
+        "Edit User Animations") file="$HOME/.config/hypr/userprefs.lua" ;;
+        "Edit User Laptop Settings") file="$HOME/.config/hypr/userprefs.lua" ;;
         "Edit System Default Keybinds") file="$HOME/.config/hypr/hyprland.lua"; show_info "Opening hyprland.lua (Section 7: Keybindings)" ;;
         "Edit System Default Startup Apps") file="$HOME/.config/hypr/hyprland.lua"; show_info "Opening hyprland.lua (Section 4: Autostart)" ;;
         "Edit System Default Window Rules") file="$HOME/.config/hypr/hyprland.lua"; show_info "Opening hyprland.lua (Section 8: Window Rules)" ;;

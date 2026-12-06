@@ -13,7 +13,7 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
 fi
 
 # Visual icon resolution with fallback
-notif="$HOME/.config/swaync/images/ja.png"
+notif="$HOME/.config/swaync/icons/ja.png"
 if [[ ! -f "$notif" ]]; then
     notif="network-wireless-offline"
 fi

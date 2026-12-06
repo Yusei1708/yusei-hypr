@@ -8,11 +8,11 @@
 
 sDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 iDIR="$HOME/.config/swaync/icons"
-iDoR="$HOME/.config/swaync/images"
+iDoR="$HOME/.config/swaync/icons"
 
 # Fallback icons if swaync icons directory does not exist in ~/.config
 [ -d "$iDIR" ] || iDIR="$(cd "$sDIR/../../swaync/icons" 2>/dev/null && pwd || echo "")"
-[ -d "$iDoR" ] || iDoR="$(cd "$sDIR/../../swaync/images" 2>/dev/null && pwd || echo "")"
+[ -d "$iDoR" ] || iDoR="$(cd "$sDIR/../../swaync/icons" 2>/dev/null && pwd || echo "")"
 
 PID_FILE="/tmp/yusei_screenrecord.pid"
 META_FILE="/tmp/yusei_screenrecord.file"

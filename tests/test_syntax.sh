@@ -122,10 +122,11 @@ TOTAL_SH=${#SH_FILES[@]}
 TOTAL_JSON=${#JSON_FILES[@]}
 TOTAL_PY=${#PY_FILES[@]}
 TOTAL_JSONC_FIXTURE=1
-TOTAL_LUA=0
-if command -v luac >/dev/null 2>&1 && [[ -f "$REPO_ROOT/config/hypr/hyprland.lua" ]]; then
-    TOTAL_LUA=1
+LUA_FILES=()
+if command -v luac >/dev/null 2>&1; then
+    mapfile -t LUA_FILES < <(find "$REPO_ROOT/config/hypr" -type f -name "*.lua" 2>/dev/null | sort)
 fi
+TOTAL_LUA=${#LUA_FILES[@]}
 TOTAL_C=0
 if command -v gcc >/dev/null 2>&1 && [[ -f "$REPO_ROOT/lib/waybar-hyprland-compat.c" ]]; then
     TOTAL_C=1
@@ -268,18 +269,19 @@ for py_file in "${PY_FILES[@]}"; do
 done
 
 # 6. Check Lua Config Syntax (when luac is available)
-if [[ $TOTAL_LUA -gt 0 ]]; then
+for lua_file in "${LUA_FILES[@]}"; do
     TEST_INDEX=$((TEST_INDEX + 1))
-    if luac -p "$REPO_ROOT/config/hypr/hyprland.lua" 2>"$TMP_DIR/err.log"; then
-        echo "ok ${TEST_INDEX} - luac -p config/hypr/hyprland.lua"
+    rel_path="${lua_file#$REPO_ROOT/}"
+    if luac -p "$lua_file" 2>"$TMP_DIR/err.log"; then
+        echo "ok ${TEST_INDEX} - luac -p ${rel_path}"
         PASSED=$((PASSED + 1))
     else
         err_msg="$(head -n 1 "$TMP_DIR/err.log" 2>/dev/null || echo "Lua syntax error")"
-        echo "not ok ${TEST_INDEX} - luac -p config/hypr/hyprland.lua # FAIL: ${err_msg}"
+        echo "not ok ${TEST_INDEX} - luac -p ${rel_path} # FAIL: ${err_msg}"
         FAILED=$((FAILED + 1))
-        FAILED_LIST+=("config/hypr/hyprland.lua (${err_msg})")
+        FAILED_LIST+=("${rel_path} (${err_msg})")
     fi
-fi
+done
 
 # 7. Check C Shim Syntax (when gcc is available)
 if [[ $TOTAL_C -gt 0 ]]; then

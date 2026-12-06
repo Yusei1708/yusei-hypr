@@ -97,6 +97,7 @@ def _read_user_decorations_state(home: Path) -> Tuple[int, bool]:
     blur_enabled = True
     hypr_dir = home / ".config" / "hypr"
     for cfg in (
+        hypr_dir / "legacy" / "decorations.conf",
         hypr_dir / "decorations.conf",
         hypr_dir / "UserConfigs" / "UserDecorations.conf",
     ):
@@ -122,6 +123,7 @@ def _read_default_apps(home: Path) -> Tuple[str, str]:
         hypr_dir / "userprefs.conf",
         hypr_dir / "UserConfigs" / "01-UserDefaults.conf",
         hypr_dir / "UserConfigs" / "UserKeybinds.conf",
+        hypr_dir / "legacy" / "keybinds.conf",
         hypr_dir / "keybinds.conf",
     ]
     for cfg in conf_candidates:
@@ -150,7 +152,7 @@ def _read_default_apps(home: Path) -> Tuple[str, str]:
             break
 
     if term is None or files is None:
-        for lua_cfg in (hypr_dir / "userprefs.lua", hypr_dir / "hyprland.lua"):
+        for lua_cfg in (hypr_dir / "userprefs.lua", hypr_dir / "lua" / "helpers.lua", hypr_dir / "hyprland.lua"):
             if not lua_cfg.exists():
                 continue
             try:

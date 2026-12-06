@@ -177,10 +177,18 @@ if pacman -Qi sddm &>/dev/null; then
         report_item "Display Manager" "SDDM Service" "WARN" "SDDM đã cài nhưng chưa enable làm DM mặc định"
     fi
 
-    if [ -d "/usr/share/sddm/themes/simple-sddm-2" ]; then
-        report_item "Display Manager" "SDDM Theme" "OK" "Giao diện simple-sddm-2 đã sẵn sàng"
+    SDDM_ACTIVE_THEME=""
+    for sddm_cfg in /etc/sddm.conf /etc/sddm.conf.d/*.conf; do
+        [ -f "$sddm_cfg" ] || continue
+        sddm_val="$(awk -F= '/^[[:space:]]*Current[[:space:]]*=/{v=$2} END{gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v}' "$sddm_cfg" 2>/dev/null || true)"
+        [ -n "$sddm_val" ] && SDDM_ACTIVE_THEME="$sddm_val"
+    done
+    if [ -n "$SDDM_ACTIVE_THEME" ] && [ -d "/usr/share/sddm/themes/$SDDM_ACTIVE_THEME" ]; then
+        report_item "Display Manager" "SDDM Theme" "OK" "Giao diện $SDDM_ACTIVE_THEME đã sẵn sàng"
+    elif [ -d "/usr/share/sddm/themes/simple_sddm_2" ] || [ -d "/usr/share/sddm/themes/simple-sddm-2" ] || [ -d "/usr/share/sddm/themes/sequoia_2" ]; then
+        report_item "Display Manager" "SDDM Theme" "OK" "Đã tìm thấy theme SDDM khả dụng trong /usr/share/sddm/themes"
     else
-        report_item "Display Manager" "SDDM Theme" "WARN" "Theme simple-sddm-2 chưa tải vào /usr/share/sddm/themes"
+        report_item "Display Manager" "SDDM Theme" "WARN" "Chưa tìm thấy theme SDDM (${SDDM_ACTIVE_THEME:-simple-sddm-2}) trong /usr/share/sddm/themes"
     fi
 else
     report_item "Display Manager" "SDDM" "WARN" "Chưa cài đặt SDDM (Khởi động qua tty/start-hyprland)"
@@ -201,7 +209,20 @@ fi
 
 # 6. Kiểm tra Font & Bộ gõ tiếng Việt (Fcitx5)
 if pacman -Qi fcitx5 &>/dev/null && pacman -Qi fcitx5-unikey &>/dev/null; then
-    report_item "Gõ Tiếng Việt" "Fcitx5 + Unikey" "OK" "Bộ gõ tiếng Việt Fcitx5-Unikey đã sẵn sàng"
+    if [ -f "$CONFIG_HOME/fcitx5/profile" ]; then
+        FCITX_ITEM0="$(awk '
+            /^\[Groups\/0\/Items\/0\]/ { in_i0 = 1; next }
+            /^\[/ { in_i0 = 0; next }
+            in_i0 && /^Name=/ { sub(/^Name=/, ""); print; exit }
+        ' "$CONFIG_HOME/fcitx5/profile" 2>/dev/null || true)"
+        if [ -n "$FCITX_ITEM0" ] && [[ "$FCITX_ITEM0" != keyboard-* ]]; then
+            report_item "Gõ Tiếng Việt" "Fcitx5 Profile" "WARN" "Items/0=$FCITX_ITEM0 (nên đặt keyboard-us ở Items/0 để Rofi không bị kẹt preedit)"
+        else
+            report_item "Gõ Tiếng Việt" "Fcitx5 + Unikey" "OK" "Bộ gõ tiếng Việt Fcitx5-Unikey đã sẵn sàng (Items/0=$FCITX_ITEM0)"
+        fi
+    else
+        report_item "Gõ Tiếng Việt" "Fcitx5 + Unikey" "OK" "Bộ gõ tiếng Việt Fcitx5-Unikey đã sẵn sàng"
+    fi
 else
     report_item "Gõ Tiếng Việt" "Fcitx5 + Unikey" "WARN" "Chưa cài đặt đủ gói fcitx5 hoặc fcitx5-unikey"
 fi
@@ -220,19 +241,31 @@ fi
 report_item "Quản Lý Tệp Tin" "Thunar Thumbnailers" "$THUNAR_STATUS" "Xem trước thumbnail ảnh và video trong Thunar"
 
 # 8. Cấu hình người dùng (User Configs)
-if [ -f "$CONFIG_HOME/hypr/hyprland.lua" ] && [ -f "$CONFIG_HOME/hypr/hyprland.conf" ]; then
-    if command -v luac &>/dev/null && ! luac -p "$CONFIG_HOME/hypr/hyprland.lua" &>/dev/null; then
-        report_item "Cấu Hình Desktop" "Hyprland Lua Config" "FAIL" "Lỗi cú pháp trong $CONFIG_HOME/hypr/hyprland.lua"
-    else
-        report_item "Cấu Hình Desktop" "Hyprland Config" "OK" "Đã tìm thấy hyprland.lua & hyprland.conf"
+HYPR_CONF_LEGACY="$CONFIG_HOME/hypr/legacy/hyprland.conf"
+[ -f "$HYPR_CONF_LEGACY" ] || HYPR_CONF_LEGACY="$CONFIG_HOME/hypr/hyprland.conf"
+if [ -f "$CONFIG_HOME/hypr/hyprland.lua" ]; then
+    lua_err=""
+    if command -v luac &>/dev/null; then
+        if ! luac -p "$CONFIG_HOME/hypr/hyprland.lua" &>/dev/null; then
+            lua_err="$CONFIG_HOME/hypr/hyprland.lua"
+        elif [ -d "$CONFIG_HOME/hypr/lua" ]; then
+            for lf in "$CONFIG_HOME/hypr/lua"/*.lua; do
+                [ -f "$lf" ] || continue
+                if ! luac -p "$lf" &>/dev/null; then
+                    lua_err="$lf"
+                    break
+                fi
+            done
+        fi
     fi
-elif [ -f "$CONFIG_HOME/hypr/hyprland.lua" ]; then
-    if command -v luac &>/dev/null && ! luac -p "$CONFIG_HOME/hypr/hyprland.lua" &>/dev/null; then
-        report_item "Cấu Hình Desktop" "Hyprland Lua Config" "FAIL" "Lỗi cú pháp trong $CONFIG_HOME/hypr/hyprland.lua"
+    if [ -n "$lua_err" ]; then
+        report_item "Cấu Hình Desktop" "Hyprland Lua Config" "FAIL" "Lỗi cú pháp trong $lua_err"
+    elif [ -f "$HYPR_CONF_LEGACY" ]; then
+        report_item "Cấu Hình Desktop" "Hyprland Config" "OK" "Đã tìm thấy hyprland.lua (+ lua/*.lua) & legacy/hyprland.conf"
     else
         report_item "Cấu Hình Desktop" "Hyprland Config" "OK" "Đã tìm thấy $CONFIG_HOME/hypr/hyprland.lua"
     fi
-elif [ -f "$CONFIG_HOME/hypr/hyprland.conf" ]; then
+elif [ -f "$HYPR_CONF_LEGACY" ]; then
     report_item "Cấu Hình Desktop" "Hyprland Config" "WARN" "Chỉ thấy hyprland.conf (thiếu hyprland.lua chính)"
 else
     report_item "Cấu Hình Desktop" "Hyprland Config" "WARN" "Chưa triển khai cấu hình trong $CONFIG_HOME/hypr"

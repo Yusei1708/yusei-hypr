@@ -19,6 +19,7 @@ files=()
 for kconf in "$HOME/.config/hypr/userprefs.lua" \
              "$HOME/.config/hypr/hyprland.lua" \
              "$HOME/.config/hypr/keybinds.conf" \
+             "$HOME/.config/hypr/legacy/keybinds.conf" \
              "$HOME/.config/hypr/Laptops.conf" \
              "$HOME/.config/hypr/UserConfigs/Laptops.conf" \
              "$HOME/.config/hypr/UserConfigs/UserKeybinds.conf"; do

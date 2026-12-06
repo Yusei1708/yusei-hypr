@@ -3,7 +3,7 @@
 # Simple bash script to check and will try to update your system
 
 # Local Paths
-iDIR="$HOME/.config/swaync/images"
+iDIR="$HOME/.config/swaync/icons"
 
 # Check for required tools (kitty)
 if ! command -v kitty &> /dev/null; then

@@ -14,7 +14,7 @@ mapfile -d '' PICS < <(find -L "${wallDIR}" -type f \( \
   -iname "*.farbfeld" -o -iname "*.gif" \) -print0 2>/dev/null)
 
 if [[ ${#PICS[@]} -eq 0 ]]; then
-  notify-send -u low -i "$HOME/.config/swaync/images/error.png" "No Wallpapers Found" "No image files found in $wallDIR" || true
+  notify-send -u low -i "$HOME/.config/swaync/icons/error.png" "No Wallpapers Found" "No image files found in $wallDIR" || true
   exit 1
 fi
 

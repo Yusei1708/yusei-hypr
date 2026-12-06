@@ -644,7 +644,18 @@ get_current_profile() {
         esac
     fi
 
-    # 1. powerprofilesctl
+    # 1. Pure-C D-Bus lookup first on real host (avoids Python GI SIGABRT, preserves PATH mocks in tests)
+    if command -v busctl >/dev/null 2>&1 && [[ "$(command -v powerprofilesctl 2>/dev/null || echo /usr/bin)" == /usr/* ]]; then
+        local p
+        p="$(busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null | awk -F'"' '{print $2}' || true)"
+        case "$p" in
+            power-saver) echo "eco" ; return ;;
+            balanced)    echo "balanced" ; return ;;
+            performance) echo "turbo" ; return ;;
+        esac
+    fi
+
+    # 1b. powerprofilesctl fallback
     if command -v powerprofilesctl >/dev/null 2>&1; then
         local p
         p="$(powerprofilesctl get 2>/dev/null || true)"
@@ -774,7 +785,12 @@ apply_power_profile() {
         fi
     else
         local ppd_ok=false
-        if command -v powerprofilesctl >/dev/null 2>&1; then
+        if command -v busctl >/dev/null 2>&1 && [[ "$(command -v powerprofilesctl 2>/dev/null || echo /usr/bin)" == /usr/* ]]; then
+            if busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile s "$ppd_target" 2>/dev/null; then
+                ppd_ok=true
+            fi
+        fi
+        if [[ "$ppd_ok" = "false" ]] && command -v powerprofilesctl >/dev/null 2>&1; then
             if powerprofilesctl set "$ppd_target" 2>/dev/null; then
                 ppd_ok=true
             fi

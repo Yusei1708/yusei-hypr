@@ -34,6 +34,7 @@ _yusei_is_preserved_rel() {
             case "$rel" in
                 userprefs.conf|userprefs.lua|animations.conf|monitors.conf|power.json|\
                 .power-optimizer.state|.current_wallpaper|.current_theme|wallpaper.jpg|\
+                nvidia.enabled|wallpaper_effects/.wallpaper_current|wallpaper_effects/.wallpaper_modified|\
                 colors.conf|wallust/wallust-hyprland.conf|\
                 UserConfigs/*|UserScripts/*)
                     return 0
@@ -78,7 +79,7 @@ _yusei_is_preserved_rel() {
             [[ "$rel" == "wallust.toml" ]] && return 0
             ;;
         fcitx5)
-            [[ "$rel" == "conf/unikey.conf" ]] && return 0
+            [[ "$rel" == "conf/unikey.conf" || "$rel" == "profile" ]] && return 0
             ;;
     esac
     return 1
@@ -106,7 +107,7 @@ yusei_overlay_config_dir() {
     while IFS= read -r -d '' subdir; do
         rel="${subdir#"$src_dir/"}"
         mkdir -p "$dst_dir/$rel"
-    done < <(find "$src_dir" -mindepth 1 -type d -print0)
+    done < <(find "$src_dir" -mindepth 1 -type d -not -path '*/__pycache__*' -print0)
 
     while IFS= read -r -d '' src_item; do
         rel="${src_item#"$src_dir/"}"
@@ -121,7 +122,7 @@ yusei_overlay_config_dir() {
         mkdir -p "$(dirname "$dst_item")"
         rm -f "$dst_item"
         cp -a "$src_item" "$dst_item"
-    done < <(find "$src_dir" -mindepth 1 \( -type f -o -type l \) -print0)
+    done < <(find "$src_dir" -mindepth 1 \( -type f -o -type l \) -not -path '*/__pycache__*' -not -name '*.pyc' -print0)
 }
 
 _yusei_atomic_copy_file() {
@@ -300,11 +301,16 @@ yusei_deploy_all_configs() {
 
 yusei_enable_hypr_nvidia_conf() {
     local config_home="$1"
+    mkdir -p "$config_home/hypr"
+    touch "$config_home/hypr/nvidia.enabled"
+    if [[ -f "$config_home/hypr/legacy/hyprland.conf" ]]; then
+        sed -i -E 's@#\s*source\s*=\s*(\.\./|\./|~/\.config/hypr/)nvidia\.conf@source = ../nvidia.conf@g' "$config_home/hypr/legacy/hyprland.conf"
+    fi
     if [[ -f "$config_home/hypr/hyprland.conf" ]]; then
         # Khớp chính xác cả "# source = ./nvidia.conf" và "# source = ~/.config/hypr/nvidia.conf"
         sed -i -E 's@#\s*source\s*=\s*(\./|~/\.config/hypr/)nvidia\.conf@source = ./nvidia.conf@g' "$config_home/hypr/hyprland.conf"
-        echo -e "${GREEN}✓ Đã kích hoạt cấu hình tối ưu card đồ họa NVIDIA trong hyprland.conf!${NC}"
     fi
+    echo -e "${GREEN}✓ Đã kích hoạt cấu hình tối ưu card đồ họa NVIDIA (nvidia.enabled / nvidia.conf)!${NC}"
 }
 
 yusei_detect_nvidia_readonly() {
@@ -444,6 +450,8 @@ IS_LAPTOP="false"
 if [ -f /tmp/yusei-hypr/detected.env ]; then
     # shellcheck disable=SC1091
     . /tmp/yusei-hypr/detected.env
+else
+    HAS_NVIDIA="$(yusei_detect_nvidia_readonly "$SCRIPT_DIR")"
 fi
 
 # 1-2. Đồng bộ an toàn toàn bộ thư mục cấu hình vào CONFIG_HOME

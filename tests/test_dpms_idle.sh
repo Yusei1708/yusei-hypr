@@ -29,7 +29,9 @@ POWER_ACTION_SCRIPT="$REPO_ROOT/config/hypr/scripts/PowerAction.sh"
 HYPRIDLE_CONF="$REPO_ROOT/config/hypr/hypridle.conf"
 HYPRLOCK_CONF="$REPO_ROOT/config/hypr/hyprlock.conf"
 HYPRLAND_LUA="$REPO_ROOT/config/hypr/hyprland.lua"
-KEYBINDS_CONF="$REPO_ROOT/config/hypr/keybinds.conf"
+LUA_ANIMATIONS="$REPO_ROOT/config/hypr/lua/animations.lua"
+LUA_KEYBINDS="$REPO_ROOT/config/hypr/lua/keybinds.lua"
+KEYBINDS_CONF="$REPO_ROOT/config/hypr/legacy/keybinds.conf"
 WLOGOUT_LAYOUT="$REPO_ROOT/config/wlogout/layout"
 WAYBAR_CUSTOM="$REPO_ROOT/config/waybar/ModulesCustom"
 
@@ -86,9 +88,9 @@ assert_check "hypridle.conf wires sleep/wake/dim/dpms to DpmsControl.sh" \
      grep -q 'DpmsControl.sh.*--off' '$HYPRIDLE_CONF' && \
      grep -q 'DpmsControl.sh.*--on' '$HYPRIDLE_CONF'"
 
-assert_check "hyprland.lua disables fadeDpms and uses valid Lua disabled animation match" \
-    "grep -qE 'leaf\\s*=\\s*\"fadeDpms\".*enabled\\s*=\\s*false' '$HYPRLAND_LUA' && \
-     ! grep -q '(0|false|no|off)' '$HYPRLAND_LUA'"
+assert_check "hyprland lua/animations.lua disables fadeDpms and uses valid Lua disabled animation match" \
+    "grep -qE 'leaf\\s*=\\s*\"fadeDpms\".*enabled\\s*=\\s*false' '$LUA_ANIMATIONS' && \
+     ! grep -q '(0|false|no|off)' '$LUA_ANIMATIONS'"
 
 # 2. Setup isolated mock binaries (hyprctl + brightnessctl)
 MOCK_BIN="$TMP_ROOT/bin"
@@ -291,7 +293,7 @@ check_pre_sleep_lock_wiring() {
     jq -sr '.[].action' "$WLOGOUT_LAYOUT" | while IFS= read -r act; do
         /bin/sh -n -c "$act" || exit 1
     done && \
-    grep -qE 'hl\.bind\("XF86Sleep".*LockScreen\.sh --lock-and-wait && systemctl suspend' "$HYPRLAND_LUA" && \
+    grep -qE 'hl\.bind\("XF86Sleep".*LockScreen\.sh --lock-and-wait && systemctl suspend' "$LUA_KEYBINDS" && \
     grep -qE 'XF86Sleep.*LockScreen\.sh --lock-and-wait && systemctl suspend' "$KEYBINDS_CONF"
 }
 

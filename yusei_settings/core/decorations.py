@@ -503,7 +503,10 @@ class DecorationsManager:
         """Reads base decorations.conf + UserDecorations.conf + yusei-decorations.lua."""
         state = get_default_state()
         hypr_dir = self._get_hypr_dir()
-        for cfg in (hypr_dir / "decorations.conf", self.get_user_decorations_path()):
+        base_deco = hypr_dir / "legacy" / "decorations.conf"
+        if not base_deco.exists():
+            base_deco = hypr_dir / "decorations.conf"
+        for cfg in (base_deco, self.get_user_decorations_path()):
             if not cfg.exists():
                 continue
             try:

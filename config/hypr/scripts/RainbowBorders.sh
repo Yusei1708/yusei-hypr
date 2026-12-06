@@ -96,8 +96,20 @@ function get_color() {
 }
 
 # border effect for ACTIVE window
-BORDER_STR="$(get_color 0) $(get_color 1) $(get_color 2) $(get_color 3) $(get_color 4) $(get_color 5) $(get_color 6) $(get_color 7) $(get_color 8) $(get_color 9) 270deg"
-if ! hyprctl eval "hl.config({ general = { col = { active_border = '${BORDER_STR}' } } })" >/dev/null 2>&1; then
+C0="$(get_color 0)"
+C1="$(get_color 1)"
+C2="$(get_color 2)"
+C3="$(get_color 3)"
+C4="$(get_color 4)"
+C5="$(get_color 5)"
+C6="$(get_color 6)"
+C7="$(get_color 7)"
+C8="$(get_color 8)"
+C9="$(get_color 9)"
+BORDER_STR="${C0} ${C1} ${C2} ${C3} ${C4} ${C5} ${C6} ${C7} ${C8} ${C9} 270deg"
+LUA_COLORS="\"${C0}\", \"${C1}\", \"${C2}\", \"${C3}\", \"${C4}\", \"${C5}\", \"${C6}\", \"${C7}\", \"${C8}\", \"${C9}\""
+eval_out="$(hyprctl eval "hl.config({ general = { col = { active_border = { colors = { ${LUA_COLORS} }, angle = 270 } } } })" 2>&1 || true)"
+if [[ "$eval_out" != ok* ]]; then
     hyprctl keyword general:col.active_border ${BORDER_STR} >/dev/null 2>&1 || true
 fi
 

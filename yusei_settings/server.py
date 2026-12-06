@@ -48,10 +48,12 @@ class SettingsRequestHandler(BaseHTTPRequestHandler):
         self.decorations_mgr = DecorationsManager(self.workspace_root, self.target_home)
 
         kb_candidates = [
-            self.home_dir / ".config" / "hypr" / "keybinds.conf",
             self.home_dir / ".config" / "hypr" / "hyprland.lua",
-            Path(self.workspace_root) / "config" / "hypr" / "keybinds.conf",
+            self.home_dir / ".config" / "hypr" / "keybinds.conf",
+            self.home_dir / ".config" / "hypr" / "legacy" / "keybinds.conf",
             Path(self.workspace_root) / "config" / "hypr" / "hyprland.lua",
+            Path(self.workspace_root) / "config" / "hypr" / "keybinds.conf",
+            Path(self.workspace_root) / "config" / "hypr" / "legacy" / "keybinds.conf",
         ]
         keybinds_conf = next((p for p in kb_candidates if p.exists()), kb_candidates[2])
         self.keybind_parser = KeybindParser(str(keybinds_conf))

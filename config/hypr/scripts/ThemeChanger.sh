@@ -43,16 +43,20 @@ if wallust theme -- "${choice}"; then
     "Global theme changed" "Selected: ${choice}"
 
   # Wait until template targets exist, are newer than start_ts, and are stable (size/mtime stops changing)
-  # Ensure Ghostty directory exists so Wallust can write target even if Ghostty isn't installed
-  mkdir -p "$HOME/.config/ghostty" || true
+  # Ensure Ghostty directory exists only if Ghostty is installed or already configured
+  if command -v ghostty >/dev/null 2>&1 || [ -d "$HOME/.config/ghostty" ]; then
+    mkdir -p "$HOME/.config/ghostty" || true
+  fi
 
   targets=(
     "$HOME/.config/waybar/wallust/colors-waybar.css"
     "$HOME/.config/rofi/wallust/colors-rofi.rasi"
     "$HOME/.config/kitty/kitty-themes/01-Wallust.conf"
     "$HOME/.config/hypr/wallust/wallust-hyprland.conf"
-    "$HOME/.config/ghostty/wallust.conf"
   )
+  if command -v ghostty >/dev/null 2>&1 || [ -f "$HOME/.config/ghostty/wallust.conf" ]; then
+    targets+=("$HOME/.config/ghostty/wallust.conf")
+  fi
 
   # Normalize Ghostty palette syntax in case upstream templates or older targets used ':'
   ghostty_conf="$HOME/.config/ghostty/wallust.conf"

@@ -30,7 +30,7 @@ def resolve_workspace_root(explicit_root: Optional[str] = None, target_home: Opt
         return str(Path(explicit_root).resolve())
 
     package_root = Path(__file__).resolve().parent.parent
-    if (package_root / "config").is_dir() or (package_root / "assets").is_dir() or (package_root / ".git").exists():
+    if (package_root / ".git").exists() or ((package_root / "update.sh").is_file() and (package_root / "assets").is_dir()):
         return str(package_root)
 
     env_dir = os.environ.get("YUSEI_HYPR_DIR")
@@ -40,15 +40,23 @@ def resolve_workspace_root(explicit_root: Optional[str] = None, target_home: Opt
     if env_dir:
         candidates.append(Path(env_dir))
     candidates.extend([
-        home_dir / ".local" / "share" / "yusei-hypr",
+        home_dir / "Documents" / "antigravity" / "gallant-pythagoras",
         home_dir / "yusei-hypr",
         home_dir / "Documents" / "yusei-hypr",
         home_dir / "Projects" / "yusei-hypr",
+        home_dir / ".local" / "share" / "yusei-hypr",
     ])
+
+    for cand in candidates:
+        if (cand / ".git").exists() and (cand / "update.sh").is_file() and (cand / "config").is_dir():
+            return str(cand.resolve())
 
     for cand in candidates:
         if (cand / "config").is_dir() and (cand / "assets").is_dir():
             return str(cand.resolve())
+
+    if (package_root / "config").is_dir() and (package_root / "assets").is_dir():
+        return str(package_root)
 
     for cand in candidates:
         if (cand / "yusei_settings").is_dir() and ((cand / "assets").is_dir() or (cand / "scripts").is_dir()):

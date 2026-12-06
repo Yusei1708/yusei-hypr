@@ -23,7 +23,7 @@ hypr_config_path="$HOME/.config/hypr"
 swaync_style="$HOME/.config/swaync/style.css"
 ags_style="$HOME/.config/ags/user/style.css"
 SCRIPTSDIR="$HOME/.config/hypr/scripts"
-notif="$HOME/.config/swaync/images/bell.png"
+notif="$HOME/.config/swaync/icons/bell.png"
 wallust_rofi="$HOME/.config/wallust/templates/colors-rofi.rasi"
 
 kitty_conf="$HOME/.config/kitty/kitty.conf"
@@ -37,14 +37,18 @@ qt6ct_dark="$HOME/.config/qt6ct/colors/Catppuccin-Mocha.conf"
 qt6ct_light="$HOME/.config/qt6ct/colors/Catppuccin-Latte.conf"
 
 # initial reload signal
-for pid in waybar ags; do
-    killall -SIGUSR1 "$pid" 2>/dev/null || true
-done
+pkill -SIGUSR2 -x waybar 2>/dev/null || true
+if pgrep -x ags >/dev/null 2>&1; then
+    killall -SIGUSR1 ags 2>/dev/null || true
+fi
 swaync-client --reload-css 2>/dev/null || true
 
 
 # Initialize swww if needed
-swww query || swww-daemon --format xrgb
+if ! swww query >/dev/null 2>&1; then
+    swww-daemon --format xrgb >/dev/null 2>&1 &
+    sleep 0.3
+fi
 
 # Set swww options
 swww="swww img"

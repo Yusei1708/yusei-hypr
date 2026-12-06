@@ -16,10 +16,32 @@ sddm_themes_dir="/usr/share/sddm/themes"
 if [ ! -d "$sddm_themes_dir" ] && [ -d "/run/current-system/sw/share/sddm/themes" ]; then
     sddm_themes_dir="/run/current-system/sw/share/sddm/themes"
 fi
-sddm_simple="$sddm_themes_dir/simple-sddm-2"
+
+resolve_sddm_theme_dir() {
+    local current="" f cand
+    for f in /etc/sddm.conf /etc/sddm.conf.d/*.conf; do
+        [ -f "$f" ] || continue
+        local line_val
+        line_val="$(awk -F= '/^[[:space:]]*Current[[:space:]]*=/{v=$2} END{gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v}' "$f" 2>/dev/null || true)"
+        [ -n "$line_val" ] && current="$line_val"
+    done
+    if [ -n "$current" ] && [ -f "$sddm_themes_dir/$current/theme.conf" ]; then
+        printf '%s' "$sddm_themes_dir/$current"
+        return 0
+    fi
+    for cand in simple_sddm_2 simple-sddm-2 sequoia_2; do
+        if [ -f "$sddm_themes_dir/$cand/theme.conf" ]; then
+            printf '%s' "$sddm_themes_dir/$cand"
+            return 0
+        fi
+    done
+    printf '%s' "$sddm_themes_dir/simple-sddm-2"
+}
+
+sddm_simple="$(resolve_sddm_theme_dir)"
 
 # Directory for swaync
-iDIR="$HOME/.config/swaync/images"
+iDIR="$HOME/.config/swaync/icons"
 iDIRi="$HOME/.config/swaync/icons"
 
 # rofi-wallust-sddm colors path

@@ -28,8 +28,8 @@ class TestKeybindsAndMaintenance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.workspace_root = Path(__file__).resolve().parent.parent.parent
-        cls.keybinds_file = cls.workspace_root / "config" / "hypr" / "keybinds.conf"
-        cls.decorations_file = cls.workspace_root / "config" / "hypr" / "decorations.conf"
+        cls.keybinds_file = cls.workspace_root / "config" / "hypr" / "legacy" / "keybinds.conf"
+        cls.decorations_file = cls.workspace_root / "config" / "hypr" / "legacy" / "decorations.conf"
         cls.wrapper_script = cls.workspace_root / "bin" / "theme-engine.sh"
 
     def setUp(self):

@@ -16,14 +16,20 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-WALLPAPER_INPUT="${1:-}"
+WALLPAPER_INPUT=""
 NO_RELOAD=false
-if [[ "${2:-}" == "--no-reload" || "${1:-}" == "--no-reload" ]]; then
-    NO_RELOAD=true
-    if [[ "${1:-}" == "--no-reload" ]]; then
-        WALLPAPER_INPUT="${2:-}"
-    fi
-fi
+SKIP_WALLUST=false
+for _arg in "$@"; do
+    case "$_arg" in
+        --no-reload) NO_RELOAD=true ;;
+        --skip-wallust) SKIP_WALLUST=true ;;
+        *)
+            if [[ -z "$WALLPAPER_INPUT" ]]; then
+                WALLPAPER_INPUT="$_arg"
+            fi
+            ;;
+    esac
+done
 
 # Target destination directories (respecting $HOME for mock test environments)
 CONFIG_ROOT="${HOME}/.config"
@@ -68,8 +74,15 @@ WALLUST_WROTE_HYPR=false
 WALLUST_PALETTE_STR=""
 
 if command -v wallust >/dev/null 2>&1 && [[ -n "$TARGET_WALL" && -f "$TARGET_WALL" ]]; then
-    if [[ -f "$WALLUST_DIR/wallust.toml" ]] && grep -q 'wallust-hyprland\.conf' "$WALLUST_DIR/wallust.toml" 2>/dev/null; then
-        mkdir -p "$CONFIG_ROOT/ghostty" "$WAYBAR_DIR/wallust" "$ROFI_DIR/wallust" "$KITTY_DIR/kitty-themes" 2>/dev/null || true
+    if [[ "$SKIP_WALLUST" == "true" ]]; then
+        if [[ -s "$HYPR_DIR/wallust/wallust-hyprland.conf" ]]; then
+            WALLUST_WROTE_HYPR=true
+        fi
+    elif [[ -f "$WALLUST_DIR/wallust.toml" ]] && grep -q 'wallust-hyprland\.conf' "$WALLUST_DIR/wallust.toml" 2>/dev/null; then
+        mkdir -p "$WAYBAR_DIR/wallust" "$ROFI_DIR/wallust" "$KITTY_DIR/kitty-themes" 2>/dev/null || true
+        if command -v ghostty >/dev/null 2>&1 || [[ -d "$CONFIG_ROOT/ghostty" ]]; then
+            mkdir -p "$CONFIG_ROOT/ghostty" 2>/dev/null || true
+        fi
         if HOME="$HOME" XDG_CONFIG_HOME="$CONFIG_ROOT" XDG_CACHE_HOME="$CACHE_ROOT" wallust run -d "$WALLUST_DIR" -s -q "$TARGET_WALL" >/dev/null 2>&1 && [[ -s "$HYPR_DIR/wallust/wallust-hyprland.conf" ]]; then
             WALLUST_WROTE_HYPR=true
         fi

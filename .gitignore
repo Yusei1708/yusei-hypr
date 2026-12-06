@@ -24,4 +24,6 @@ Thumbs.db
 # Screen recording outputs & local media caches
 Recordings/
 /tmp/ocr_*.png
+config/hypr/wallpaper_effects/.wallpaper_current
+config/hypr/wallpaper_effects/.wallpaper_modified
 

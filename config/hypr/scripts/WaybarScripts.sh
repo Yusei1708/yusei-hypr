@@ -10,7 +10,7 @@ files="thunar"
 config_file=$HOME/.config/hypr/UserConfigs/01-UserDefaults.conf
 for conf in "$config_file" "$HOME/.config/hypr/01-UserDefaults.conf"; do
     if [[ -f "$conf" ]]; then
-        config_content=$(sed 's/\$//g' "$conf" | sed 's/ = /=/')
+        config_content=$(sed -E 's/^\$([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*/\1=/' "$conf")
         eval "$config_content"
         break
     fi
@@ -19,7 +19,7 @@ done
 # Execute accordingly based on the passed argument
 launch_files() {
     if [[ -z "$files" ]]; then
-        notify-send -u low -i "$HOME/.config/swaync/images/error.png" "Waybar: files" "Set \$files in 01-UserDefaults.conf or install a default file manager."
+        notify-send -u low -i "$HOME/.config/swaync/icons/error.png" "Waybar: files" "Set \$files in 01-UserDefaults.conf or install a default file manager."
         return 1
     fi
     eval "$files &"

@@ -28,8 +28,9 @@ NC='\033[0m'
 
 ROFI_WRAPPER="$REPO_ROOT/bin/rofi"
 HYPRLAND_LUA="$REPO_ROOT/config/hypr/hyprland.lua"
-KEYBINDS_CONF="$REPO_ROOT/config/hypr/keybinds.conf"
-RULES_CONF="$REPO_ROOT/config/hypr/rules.conf"
+HYPR_LUA_DIR="$REPO_ROOT/config/hypr/lua"
+KEYBINDS_CONF="$REPO_ROOT/config/hypr/legacy/keybinds.conf"
+RULES_CONF="$REPO_ROOT/config/hypr/legacy/rules.conf"
 STARTUP_APPS="$REPO_ROOT/config/hypr/UserConfigs/Startup_Apps.conf"
 PARSER_PY="$REPO_ROOT/config/hypr/scripts/keybinds_parser.py"
 
@@ -45,9 +46,12 @@ cleanup_rofi_suite() {
 }
 trap cleanup_rofi_suite EXIT
 
-TOTAL_TESTS=11
+TOTAL_TESTS=14
 echo -e "${BLUE}${BOLD}:: [Test Suite] Rofi IME & Input Stability${NC}"
 echo "1..${TOTAL_TESTS}"
+
+export FCITX5_BUSCTL_BIN=""
+export FCITX5_PROFILE_FILE="$TMP_ROOT/nonexistent_profile"
 
 TEST_INDEX=0
 PASSED=0
@@ -101,6 +105,7 @@ cat <<'EOF' > "$MOCK_BIN/fcitx5-remote"
 #!/usr/bin/env bash
 set -euo pipefail
 STATE_FILE="${MOCK_FCITX_STATE_FILE:?}"
+IM_FILE="${MOCK_FCITX_IM_FILE:-}"
 LOG_FILE="${MOCK_LOG:?}"
 if [[ "${MOCK_FCITX_DEAD:-0}" == "1" ]]; then
     exit 1
@@ -110,8 +115,34 @@ case "${1:-}" in
         echo "FCITX_CHECK" >> "$LOG_FILE"
         exit 0
         ;;
+    -q)
+        printf '%s\n' "${MOCK_FCITX_GROUP:-Default}"
+        exit 0
+        ;;
+    -n)
+        if [[ -n "$IM_FILE" && -f "$IM_FILE" ]]; then
+            cat "$IM_FILE"
+        fi
+        exit 0
+        ;;
+    -s)
+        target="${2:-}"
+        echo "FCITX_SET:${target}" >> "$LOG_FILE"
+        if [[ -n "$IM_FILE" ]]; then
+            printf '%s\n' "$target" > "$IM_FILE"
+        fi
+        if [[ "$target" == keyboard-* && "${MOCK_INVERTED_STATE:-0}" == "1" ]] || [[ "$target" != keyboard-* && "${MOCK_INVERTED_STATE:-0}" != "1" ]]; then
+            printf '2\n' > "$STATE_FILE"
+        else
+            printf '1\n' > "$STATE_FILE"
+        fi
+        exit 0
+        ;;
     -c)
         echo "FCITX_DEACTIVATE" >> "$LOG_FILE"
+        if [[ "${MOCK_INVERTED_STATE:-0}" == "1" && -n "$IM_FILE" ]]; then
+            printf 'unikey\n' > "$IM_FILE"
+        fi
         printf '1\n' > "$STATE_FILE"
         exit 0
         ;;
@@ -131,7 +162,17 @@ case "${1:-}" in
 esac
 EOF
 
-chmod +x "$MOCK_BIN/real-rofi" "$MOCK_BIN/fcitx5-remote"
+cat <<'EOF' > "$MOCK_BIN/busctl"
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -n "${MOCK_BUSCTL_OUTPUT:-}" ]]; then
+    printf '%s\n' "$MOCK_BUSCTL_OUTPUT"
+    exit 0
+fi
+exit 1
+EOF
+
+chmod +x "$MOCK_BIN/real-rofi" "$MOCK_BIN/fcitx5-remote" "$MOCK_BIN/busctl"
 
 # ------------------------------------------------------------------------------
 # 1-4: Static & Config Validation
@@ -141,14 +182,14 @@ assert_check "bin/rofi exists, is executable, and passes bash -n syntax check" \
 
 check_lua_rofi_config() {
     if command -v luac >/dev/null 2>&1; then
-        luac -p "$HYPRLAND_LUA"
+        luac -p "$HYPRLAND_LUA" "$HYPR_LUA_DIR"/*.lua
     fi
-    grep -q 'local rofiMenu    = "pkill -x rofi || rofi -show drun' "$HYPRLAND_LUA"
-    grep -q 'current_path:sub(1, #local_bin + 1)' "$HYPRLAND_LUA"
-    grep -q 'bindCommand(mainMod .. " + D", rofiMenu, { release = true })' "$HYPRLAND_LUA"
-    grep -q 'bindCommand(mainMod .. " + CTRL + S", "rofi -show window", { release = true })' "$HYPRLAND_LUA"
-    grep -q '    "rofi",' "$HYPRLAND_LUA"
-    ! grep -qE 'layer_rule\(.*namespace\s*=\s*"rofi".*no_anim\s*=\s*true' "$HYPRLAND_LUA"
+    grep -q 'C.rofiMenu    = "pkill -x rofi || rofi -show drun' "$HYPR_LUA_DIR/helpers.lua"
+    grep -q 'current_path:sub(1, #local_bin + 1)' "$HYPR_LUA_DIR/env.lua"
+    grep -q 'bindCommand(mainMod .. " + D", rofiMenu, { release = true })' "$HYPR_LUA_DIR/keybinds.lua"
+    grep -q 'bindCommand(mainMod .. " + CTRL + S", "rofi -show window", { release = true })' "$HYPR_LUA_DIR/keybinds.lua"
+    grep -q '    "rofi",' "$HYPR_LUA_DIR/rules.lua"
+    ! grep -qE 'layer_rule\(.*namespace\s*=\s*"rofi".*no_anim\s*=\s*true' "$HYPR_LUA_DIR/rules.lua"
 }
 
 assert_check "hyprland.lua passes luac -p and configures release binds, PATH prefix check, and rofi layer blur with animation enabled" \
@@ -474,6 +515,145 @@ test_grace_window_handoff() {
 
 assert_check "Replacement rofi during restore grace delay inherits active IM state and restores once at end" \
     "test_grace_window_handoff"
+
+# ------------------------------------------------------------------------------
+# 12: Normal profile (Items/0=keyboard-us, Items/1=unikey) switches via -s
+# ------------------------------------------------------------------------------
+test_normal_profile_im_switch() {
+    local d="$TMP_ROOT/t12"
+    mkdir -p "$d"
+    cat <<'EOF' > "$d/profile"
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=unikey
+
+[Groups/0/Items/0]
+Name=keyboard-us
+
+[Groups/0/Items/1]
+Name=unikey
+EOF
+    : > "$d/log"
+    printf '2\n' > "$d/fcitx_state"
+    printf 'unikey\n' > "$d/fcitx_im"
+
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
+    FCITX5_PROFILE_FILE="$d/profile" \
+    MOCK_LOG="$d/log" \
+    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
+    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
+    ROFI_IM_STATE_DIR="$d/state" \
+    ROFI_IM_RESTORE_DELAY="0.01" \
+        "$ROFI_WRAPPER" -show drun >/dev/null
+
+    local expected=$'FCITX_CHECK\nFCITX_SET:keyboard-us\nROFI_START args=-show drun\nROFI_END\nFCITX_SET:unikey'
+    [ "$(cat "$d/log")" = "$expected" ] && [ "$(cat "$d/fcitx_im")" = "unikey" ] || return 1
+
+    : > "$d/log"
+    printf '1\n' > "$d/fcitx_state"
+    printf 'keyboard-us\n' > "$d/fcitx_im"
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
+    FCITX5_PROFILE_FILE="$d/profile" \
+    MOCK_LOG="$d/log" \
+    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
+    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
+    ROFI_IM_STATE_DIR="$d/state" \
+    ROFI_IM_RESTORE_DELAY="0.01" \
+        "$ROFI_WRAPPER" -show drun >/dev/null
+
+    ! grep -qE 'FCITX_(SET|DEACTIVATE|ACTIVATE)' "$d/log" && [ "$(cat "$d/fcitx_im")" = "keyboard-us" ]
+}
+
+assert_check "Normal Fcitx5 profile switches unikey -> keyboard-us via -s and leaves keyboard-us untouched" \
+    "test_normal_profile_im_switch"
+
+# ------------------------------------------------------------------------------
+# 13: Inverted profile (Items/0=unikey, Items/1=keyboard-gb) with busctl lookup
+# ------------------------------------------------------------------------------
+test_inverted_profile_im_switch() {
+    local d="$TMP_ROOT/t13"
+    mkdir -p "$d"
+    : > "$d/log"
+    printf '1\n' > "$d/fcitx_state"
+    printf 'unikey\n' > "$d/fcitx_im"
+
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
+    FCITX5_BUSCTL_BIN="$MOCK_BIN/busctl" \
+    MOCK_BUSCTL_OUTPUT='sa(ss) "us" 2 "unikey" "us" "keyboard-gb" ""' \
+    MOCK_INVERTED_STATE=1 \
+    MOCK_LOG="$d/log" \
+    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
+    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
+    ROFI_IM_STATE_DIR="$d/state" \
+    ROFI_IM_RESTORE_DELAY="0.01" \
+    ROFI_IM_GUARD_POLLS="0" \
+        "$ROFI_WRAPPER" -show drun >/dev/null
+
+    local expected=$'FCITX_CHECK\nFCITX_SET:keyboard-gb\nROFI_START args=-show drun\nROFI_END\nFCITX_SET:unikey'
+    [ "$(cat "$d/log")" = "$expected" ] && [ "$(cat "$d/fcitx_im")" = "unikey" ] || return 1
+
+    : > "$d/log"
+    printf '2\n' > "$d/fcitx_state"
+    printf 'keyboard-gb\n' > "$d/fcitx_im"
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
+    FCITX5_BUSCTL_BIN="$MOCK_BIN/busctl" \
+    MOCK_BUSCTL_OUTPUT='sa(ss) "us" 2 "unikey" "us" "keyboard-gb" ""' \
+    MOCK_INVERTED_STATE=1 \
+    MOCK_LOG="$d/log" \
+    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
+    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
+    ROFI_IM_STATE_DIR="$d/state" \
+    ROFI_IM_RESTORE_DELAY="0.01" \
+    ROFI_IM_GUARD_POLLS="0" \
+        "$ROFI_WRAPPER" -show drun >/dev/null
+
+    ! grep -qE 'FCITX_(SET|DEACTIVATE|ACTIVATE)' "$d/log" && [ "$(cat "$d/fcitx_im")" = "keyboard-gb" ]
+}
+
+assert_check "Inverted Fcitx5 profile (Items/0=unikey) switches to keyboard-gb even when state=1 and avoids -c when already keyboard-gb" \
+    "test_inverted_profile_im_switch"
+
+# ------------------------------------------------------------------------------
+# 14: Post-focus guard catches Wayland new-IC reset to Items/0=unikey
+# ------------------------------------------------------------------------------
+test_inverted_post_focus_guard() {
+    local d="$TMP_ROOT/t14"
+    mkdir -p "$d"
+    : > "$d/log"
+    printf '2\n' > "$d/fcitx_state"
+    printf 'keyboard-gb\n' > "$d/fcitx_im"
+
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
+    FCITX5_BUSCTL_BIN="$MOCK_BIN/busctl" \
+    MOCK_BUSCTL_OUTPUT='sa(ss) "us" 2 "unikey" "us" "keyboard-gb" ""' \
+    MOCK_INVERTED_STATE=1 \
+    MOCK_LOG="$d/log" \
+    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
+    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
+    MOCK_HOLD_SEC=0.25 \
+    ROFI_IM_STATE_DIR="$d/state" \
+    ROFI_IM_RESTORE_DELAY="0.01" \
+    ROFI_IM_GUARD_POLLS="6" \
+    ROFI_IM_GUARD_INTERVAL="0.02" \
+        "$ROFI_WRAPPER" -show drun >/dev/null &
+    local p=$!
+    BG_PIDS+=("$p")
+
+    sleep 0.03
+    printf 'unikey\n' > "$d/fcitx_im"
+    wait "$p"
+
+    grep -q 'FCITX_SET:keyboard-gb' "$d/log" && [ "$(cat "$d/fcitx_im")" = "keyboard-gb" ]
+}
+
+assert_check "Post-focus guard switches newly mapped Rofi IC off Items/0=unikey back to keyboard-gb" \
+    "test_inverted_post_focus_guard"
 
 echo ""
 echo -e "${BOLD}Summary: ${GREEN}${PASSED} passed${NC}, ${RED}${FAILED} failed${NC} (total ${TOTAL_TESTS})"

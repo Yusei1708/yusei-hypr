@@ -12,7 +12,7 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
     exit 0
 fi
 
-notif="$HOME/.config/swaync/images"
+notif="$HOME/.config/swaync/icons"
 dec_file="${USER_DECORATIONS_CONF:-$HOME/.config/hypr/UserConfigs/UserDecorations.conf}"
 
 read_blur_passes() {

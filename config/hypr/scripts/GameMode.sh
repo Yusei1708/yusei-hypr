@@ -8,7 +8,7 @@ set -euo pipefail
 
 export PATH="$HOME/.local/bin:$PATH"
 
-notif="$HOME/.config/swaync/images/ja.png"
+notif="$HOME/.config/swaync/icons/ja.png"
 SCRIPTSDIR="$HOME/.config/hypr/scripts"
 
 HYPRGAMEMODE=""

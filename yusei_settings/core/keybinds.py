@@ -653,16 +653,19 @@ class KeybindParser:
             hypr_dir = self.target_home / ".config" / "hypr"
             lua_path = hypr_dir / "hyprland.lua"
             conf_path = hypr_dir / "keybinds.conf"
+            legacy_conf_path = hypr_dir / "legacy" / "keybinds.conf"
             if lua_path.exists():
                 self.config_path = lua_path
             elif conf_path.exists():
                 self.config_path = conf_path
+            elif legacy_conf_path.exists():
+                self.config_path = legacy_conf_path
             else:
                 workspace_root = Path(__file__).resolve().parent.parent.parent
-                self.config_path = workspace_root / "config" / "hypr" / "keybinds.conf"
+                self.config_path = workspace_root / "config" / "hypr" / "legacy" / "keybinds.conf"
         else:
             workspace_root = Path(__file__).resolve().parent.parent.parent
-            self.config_path = workspace_root / "config" / "hypr" / "keybinds.conf"
+            self.config_path = workspace_root / "config" / "hypr" / "legacy" / "keybinds.conf"
 
     @classmethod
     def from_home(cls, home_dir: str) -> "KeybindParser":
@@ -744,6 +747,16 @@ class KeybindParser:
                 return []
 
         content = target_path.read_text(encoding="utf-8", errors="ignore")
+        if target_path.name == "hyprland.lua":
+            lua_dir = target_path.parent / "lua"
+            if lua_dir.is_dir():
+                parts = []
+                for mod in ("helpers.lua", "keybinds.lua"):
+                    mp = lua_dir / mod
+                    if mp.exists():
+                        parts.append(mp.read_text(encoding="utf-8", errors="ignore"))
+                parts.append(content)
+                content = "\n".join(parts)
         lines = content.splitlines()
 
         if target_path.suffix == ".lua":
@@ -1267,7 +1280,20 @@ class KeybindParser:
                 next_idx = consume_expr_end(tok_list, idx)
                 idx = next_idx if next_idx > idx else idx + 1
 
-        execute_block(tokens, {}, set())
+        default_env = {
+            "C": {
+                "home": "~",
+                "scriptsDir": "~/.config/hypr/scripts",
+                "userScripts": "~/.config/hypr/UserScripts",
+                "terminal": "kitty",
+                "fileManager": "thunar",
+                "rofiMenu": "pkill -x rofi || rofi -show drun -modi drun,filebrowser,run,window",
+            }
+        }
+        cleaned_lines = [re.sub(r"^\s*local\s+C\s*=\s*\.\.\.\s*$", "-- ctx", ln) for ln in lines]
+        tokens = _tokenize_lua("\n".join(cleaned_lines))
+        # Preserve original `lines` indexing helper by reusing `tokens`
+        execute_block(tokens, default_env, set())
         return parsed_binds
 
     def get_categories(self) -> List[Dict[str, Any]]:

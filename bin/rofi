@@ -2,11 +2,11 @@
 # ==============================================================================
 # yusei-hypr: Rofi Input Method Guard Wrapper
 # ==============================================================================
-# Workaround for Rofi 2.0.0 lacking zwp_text_input_unstable_v3 combined with
-# Hyprland v0.57.1 stale v3 IME grabs: temporarily deactivates active Fcitx5 IM
-# (e.g., Unikey) before mapping Rofi so printable keys forward via virtual
-# keyboard instead of being dropped by commit_string, and safely restores active
-# IM state once the final Rofi instance closes (flock + PID session refcount).
+# Forces plain keyboard layout (keyboard-*) while Rofi 2.x is open so
+# Wayland zwp_text_input_v3 does not trap typed search characters inside an
+# unrendered IME preedit buffer (e.g., Fcitx5 Unikey), even when a non-keyboard
+# IM sits at Items/0 of the user's Fcitx5 profile. Safely restores the prior
+# IM once the final Rofi instance closes (flock + PID session refcount).
 # ==============================================================================
 
 set -u
@@ -72,6 +72,11 @@ if is_cli_introspection_call "$@"; then
 fi
 
 FCITX5_REMOTE_BIN="${FCITX5_REMOTE_BIN:-fcitx5-remote}"
+FCITX5_BUSCTL_BIN="${FCITX5_BUSCTL_BIN-busctl}"
+FCITX5_PROFILE_FILE="${FCITX5_PROFILE_FILE-${XDG_CONFIG_HOME:-$HOME/.config}/fcitx5/profile}"
+ROFI_IM_GUARD_POLLS="${ROFI_IM_GUARD_POLLS:-6}"
+ROFI_IM_GUARD_INTERVAL="${ROFI_IM_GUARD_INTERVAL:-0.05}"
+
 if ! command -v "$FCITX5_REMOTE_BIN" >/dev/null 2>&1; then
     exec "$REAL_ROFI" "$@"
 fi
@@ -91,6 +96,93 @@ HAVE_FLOCK=0
 if command -v flock >/dev/null 2>&1; then
     HAVE_FLOCK=1
 fi
+
+is_keyboard_im() {
+    [[ "${1:-}" == keyboard-* ]]
+}
+
+# Prints "<first_im>:<kb_im>" for the active Fcitx5 IM group.
+resolve_group_ims() {
+    local cur_group bus_out first_im="" kb_im="" im line
+    cur_group="$("$FCITX5_REMOTE_BIN" -q </dev/null 2>/dev/null || true)"
+    [[ -n "$cur_group" ]] || cur_group="Default"
+
+    if [[ -n "$FCITX5_BUSCTL_BIN" ]] && command -v "$FCITX5_BUSCTL_BIN" >/dev/null 2>&1; then
+        bus_out="$("$FCITX5_BUSCTL_BIN" --user call org.fcitx.Fcitx5 /controller \
+            org.fcitx.Fcitx.Controller1 InputMethodGroupInfo s "$cur_group" </dev/null 2>/dev/null || true)"
+        if [[ -n "$bus_out" ]]; then
+            while IFS= read -r im; do
+                [[ -n "$im" ]] || continue
+                [[ -z "$first_im" ]] && first_im="$im"
+                if [[ -z "$kb_im" ]] && is_keyboard_im "$im"; then
+                    kb_im="$im"
+                fi
+            done < <(awk '{
+                n = 0; s = $0
+                while (match(s, /"[^"]*"/)) {
+                    val = substr(s, RSTART + 1, RLENGTH - 2)
+                    n++
+                    if (n >= 2 && n % 2 == 0) print val
+                    s = substr(s, RSTART + RLENGTH)
+                }
+            }' <<< "$bus_out")
+        fi
+    fi
+
+    if [[ -z "$first_im" && -f "$FCITX5_PROFILE_FILE" ]]; then
+        local parsed
+        parsed="$(awk -v target="$cur_group" '
+            /^\[Groups\/[0-9]+\]$/ {
+                g = $0; gsub(/[^0-9]/, "", g)
+                if (!(g in max_it)) max_it[g] = -1
+                in_group = 1; in_item = 0; next
+            }
+            /^\[Groups\/[0-9]+\/Items\/[0-9]+\]$/ {
+                split($0, a, "/"); g = a[2]; it = a[4]; gsub(/[^0-9]/, "", it)
+                in_group = 0; in_item = 1; next
+            }
+            /^\[/ { in_group = 0; in_item = 0; next }
+            in_group && /^Name=/ { sub(/^Name=/, ""); gname[g] = $0 }
+            in_group && /^Default Layout=/ { sub(/^Default Layout=/, ""); glayout[g] = $0 }
+            in_item && /^Name=/ {
+                sub(/^Name=/, "")
+                items[g, it] = $0
+                if ((it + 0) > max_it[g]) max_it[g] = it + 0
+            }
+            END {
+                sel = ""
+                for (k in gname) {
+                    if (gname[k] == target) { sel = k; break }
+                    if (sel == "" || (k + 0) < (sel + 0)) sel = k
+                }
+                if (sel == "") exit 0
+                first = ""; kb = ""; m = (sel in max_it) ? max_it[sel] : -1
+                for (i = 0; i <= m; i++) {
+                    v = items[sel, i]
+                    if (v == "") continue
+                    if (first == "") first = v
+                    if (kb == "" && v ~ /^keyboard-/) kb = v
+                }
+                printf "%s:%s\n", first, kb
+            }
+        ' "$FCITX5_PROFILE_FILE" 2>/dev/null || true)"
+        if [[ -n "$parsed" ]]; then
+            first_im="${parsed%%:*}"
+            kb_im="${parsed#*:}"
+        fi
+    fi
+
+    printf '%s:%s' "$first_im" "$kb_im"
+}
+
+switch_to_plain_keyboard() {
+    local kb_im="${1:-}"
+    if [[ -n "$kb_im" ]]; then
+        "$FCITX5_REMOTE_BIN" -s "$kb_im" </dev/null >/dev/null 2>&1 || true
+    else
+        "$FCITX5_REMOTE_BIN" -c </dev/null >/dev/null 2>&1 || true
+    fi
+}
 
 acquire_lock() {
     mkdir -p "$SESSIONS_DIR" 2>/dev/null || return 1
@@ -128,32 +220,36 @@ count_live_sessions() {
     printf '%d' "${#entries[@]}"
 }
 
-# State format: "<saved_active:0|1>:<restorer_pid_or_empty>"
+# State format: "<saved_im_or_empty>:<kb_im_or_empty>:<restorer_pid_or_empty>"
 read_state_fields() {
-    local line="" flag="0" restorer=""
+    local line="" saved="" kb="" restorer=""
     if [[ -f "$STATE_FILE" ]]; then
         line="$(head -n 1 "$STATE_FILE" 2>/dev/null || true)"
-        flag="${line%%:*}"
-        if [[ "$line" == *:* ]]; then
-            restorer="${line#*:}"
-        fi
+        IFS=':' read -r saved kb restorer <<< "$line"
     fi
-    [[ "$flag" == "1" ]] || flag="0"
     [[ "$restorer" =~ ^[0-9]+$ ]] || restorer=""
-    printf '%s:%s' "$flag" "$restorer"
+    printf '%s:%s:%s' "$saved" "$kb" "$restorer"
 }
 
+FIRST_GROUP_IM=""
+GROUP_KB_IM=""
+
 save_and_deactivate_im() {
+    local group_ims
+    group_ims="$(resolve_group_ims)"
+    FIRST_GROUP_IM="${group_ims%%:*}"
+    GROUP_KB_IM="${group_ims#*:}"
+
     if ! acquire_lock; then
         return 0
     fi
 
     prune_dead_sessions
-    local live_count state_pair saved_flag restorer_pid live_state
+    local live_count state_triple saved_im saved_kb restorer_pid live_im live_state
     live_count="$(count_live_sessions)"
-    state_pair="$(read_state_fields)"
-    saved_flag="${state_pair%%:*}"
-    restorer_pid="${state_pair#*:}"
+    state_triple="$(read_state_fields)"
+    IFS=':' read -r saved_im saved_kb restorer_pid <<< "$state_triple"
+    [[ -n "$GROUP_KB_IM" ]] || GROUP_KB_IM="$saved_kb"
 
     local inherit_state=0
     if [[ "$live_count" -gt 0 ]]; then
@@ -164,20 +260,37 @@ save_and_deactivate_im() {
     fi
 
     if [[ "$inherit_state" -eq 1 ]]; then
-        printf '%s:\n' "$saved_flag" > "$STATE_FILE"
-        if [[ "$saved_flag" == "1" ]]; then
-            live_state="$("$FCITX5_REMOTE_BIN" </dev/null 2>/dev/null || true)"
-            if [[ "$live_state" == "2" ]]; then
-                "$FCITX5_REMOTE_BIN" -c </dev/null >/dev/null 2>&1 || true
+        printf '%s:%s:\n' "$saved_im" "$GROUP_KB_IM" > "$STATE_FILE"
+        if [[ -n "$saved_im" ]]; then
+            live_im="$("$FCITX5_REMOTE_BIN" -n </dev/null 2>/dev/null || true)"
+            if [[ -n "$live_im" ]]; then
+                if ! is_keyboard_im "$live_im"; then
+                    switch_to_plain_keyboard "$GROUP_KB_IM"
+                fi
+            elif [[ "$saved_im" == "__ACTIVE__" ]]; then
+                live_state="$("$FCITX5_REMOTE_BIN" </dev/null 2>/dev/null || true)"
+                if [[ "$live_state" == "2" ]]; then
+                    "$FCITX5_REMOTE_BIN" -c </dev/null >/dev/null 2>&1 || true
+                fi
             fi
         fi
     else
-        live_state="$("$FCITX5_REMOTE_BIN" </dev/null 2>/dev/null || true)"
-        if [[ "$live_state" == "2" ]]; then
-            printf '1:\n' > "$STATE_FILE"
-            "$FCITX5_REMOTE_BIN" -c </dev/null >/dev/null 2>&1 || true
+        live_im="$("$FCITX5_REMOTE_BIN" -n </dev/null 2>/dev/null || true)"
+        if [[ -n "$live_im" ]]; then
+            if ! is_keyboard_im "$live_im"; then
+                printf '%s:%s:\n' "$live_im" "$GROUP_KB_IM" > "$STATE_FILE"
+                switch_to_plain_keyboard "$GROUP_KB_IM"
+            else
+                printf ':%s:\n' "$GROUP_KB_IM" > "$STATE_FILE"
+            fi
         else
-            printf '0:\n' > "$STATE_FILE"
+            live_state="$("$FCITX5_REMOTE_BIN" </dev/null 2>/dev/null || true)"
+            if [[ "$live_state" == "2" ]]; then
+                printf '__ACTIVE__:%s:\n' "$GROUP_KB_IM" > "$STATE_FILE"
+                "$FCITX5_REMOTE_BIN" -c </dev/null >/dev/null 2>&1 || true
+            else
+                printf ':%s:\n' "$GROUP_KB_IM" > "$STATE_FILE"
+            fi
         fi
     fi
 
@@ -186,6 +299,7 @@ save_and_deactivate_im() {
 }
 
 ROFI_PID=""
+GUARD_PID=""
 CLEANUP_DONE=0
 SIGNAL_RC=""
 
@@ -198,6 +312,11 @@ cleanup_and_restore() {
     # Disarm redundant signals while reaping child and restoring Fcitx5 cleanly.
     trap '' TERM INT HUP
 
+    if [[ -n "$GUARD_PID" ]]; then
+        kill "$GUARD_PID" 2>/dev/null || true
+        wait "$GUARD_PID" 2>/dev/null || true
+    fi
+
     if [[ -n "$ROFI_PID" ]]; then
         if [[ -n "$SIGNAL_RC" ]] && kill -0 "$ROFI_PID" 2>/dev/null; then
             kill -TERM "$ROFI_PID" 2>/dev/null || true
@@ -208,14 +327,14 @@ cleanup_and_restore() {
     if acquire_lock; then
         rm -f "$SESSION_FILE"
         prune_dead_sessions
-        local live_count state_pair saved_flag
+        local live_count state_triple saved_im saved_kb
         live_count="$(count_live_sessions)"
-        state_pair="$(read_state_fields)"
-        saved_flag="${state_pair%%:*}"
+        state_triple="$(read_state_fields)"
+        IFS=':' read -r saved_im saved_kb _ <<< "$state_triple"
 
         if [[ "$live_count" -eq 0 ]]; then
-            if [[ "$saved_flag" == "1" ]]; then
-                printf '1:%s\n' "$SELF_PID" > "$STATE_FILE"
+            if [[ -n "$saved_im" ]]; then
+                printf '%s:%s:%s\n' "$saved_im" "$saved_kb" "$SELF_PID" > "$STATE_FILE"
                 release_lock
                 sleep "$RESTORE_DELAY" 2>/dev/null || true
                 if acquire_lock; then
@@ -223,7 +342,11 @@ cleanup_and_restore() {
                     if [[ "$(count_live_sessions)" -eq 0 ]]; then
                         rm -f "$STATE_FILE"
                         release_lock
-                        "$FCITX5_REMOTE_BIN" -o </dev/null >/dev/null 2>&1 || true
+                        if [[ "$saved_im" == "__ACTIVE__" ]]; then
+                            "$FCITX5_REMOTE_BIN" -o </dev/null >/dev/null 2>&1 || true
+                        else
+                            "$FCITX5_REMOTE_BIN" -s "$saved_im" </dev/null >/dev/null 2>&1 || true
+                        fi
                     else
                         release_lock
                     fi
@@ -260,6 +383,25 @@ exec 3<&0
 "$REAL_ROFI" "$@" <&3 3<&- &
 ROFI_PID=$!
 exec 3<&-
+
+# Defense-in-depth post-focus guard when Items/0 is non-keyboard (so a newly created
+# Wayland zwp_text_input_v3 IC for Rofi does not initialize on an active IME like unikey).
+if [[ -n "$FIRST_GROUP_IM" ]] && ! is_keyboard_im "$FIRST_GROUP_IM" && [[ -n "$GROUP_KB_IM" ]]; then
+    (
+        local_polls="${ROFI_IM_GUARD_POLLS:-6}"
+        i=0
+        while (( i < local_polls )) && kill -0 "$ROFI_PID" 2>/dev/null; do
+            sleep "$ROFI_IM_GUARD_INTERVAL" 2>/dev/null || true
+            kill -0 "$ROFI_PID" 2>/dev/null || break
+            cur_im="$("$FCITX5_REMOTE_BIN" -n </dev/null 2>/dev/null || true)"
+            if [[ -n "$cur_im" ]] && ! is_keyboard_im "$cur_im"; then
+                "$FCITX5_REMOTE_BIN" -s "$GROUP_KB_IM" </dev/null >/dev/null 2>&1 || true
+            fi
+            ((i++))
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    GUARD_PID=$!
+fi
 
 CHILD_RC=0
 wait "$ROFI_PID" || CHILD_RC=$?
