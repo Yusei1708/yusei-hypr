@@ -125,8 +125,9 @@ YUSEI_BASE_PACKAGES=(
     polkit-gnome
 
     # Desktop Components (End-4 Material UI)
-    # Lưu ý: swww KHÔNG cài qua pacman/yay vì kho Arch sẽ ép tải awww (Replaces: swww);
-    # swww đã được cài trực tiếp từ bản đóng gói bên trong repo (assets/packages/ & bin/)
+    # Lưu ý: swww KHÔNG đăng ký vào pacman DB để tránh Arch ép thay bằng extra/awww (Replaces: swww);
+    # swww (0.9.5) được triển khai độc lập vào ~/.local/bin/, chỉ cần thư viện runtime lz4.
+    lz4
     waybar
     rofi-wayland
     swaync
@@ -293,22 +294,23 @@ else
     echo -e "${GREEN}✓ Không có xung đột âm thanh PulseAudio.${NC}"
 fi
 
-# 2b. Xử lý xung đột awww vs swww và cài đặt swww cố định đi kèm trong yusei-hypr
-if pacman -Q awww &> /dev/null; then
-    echo -e "${YELLOW}:: Phát hiện gói 'awww' gây xung đột với swww (Provides: swww). Đang gỡ bỏ awww...${NC}"
-    sudo pacman -Rdd --noconfirm awww
-fi
-ensure_pacman_ignorepkg /etc/pacman.conf || echo -e "${YELLOW}⚠️ Không thể cập nhật IgnorePkg trong /etc/pacman.conf${NC}"
-BUNDLED_SWWW_PKG="$SCRIPT_DIR/assets/packages/swww-0.9.5-1-x86_64.pkg.tar.zst"
-if [[ -f "$BUNDLED_SWWW_PKG" ]] && ! is_real_swww_pkg_installed; then
-    echo -e "${BLUE}:: Cài đặt gói swww (0.9.5) đi kèm trong yusei-hypr...${NC}"
-    sudo pacman -U --noconfirm "$BUNDLED_SWWW_PKG"
-fi
+# 2b. Triển khai swww (0.9.5) độc lập trong ~/.local/bin và loại bỏ awww/swww khỏi pacman DB
 if [[ -x "$SCRIPT_DIR/bin/swww" && -x "$SCRIPT_DIR/bin/swww-daemon" ]]; then
     mkdir -p "$HOME/.local/bin"
     cp -f "$SCRIPT_DIR/bin/swww" "$HOME/.local/bin/swww"
     cp -f "$SCRIPT_DIR/bin/swww-daemon" "$HOME/.local/bin/swww-daemon"
     chmod +x "$HOME/.local/bin/swww" "$HOME/.local/bin/swww-daemon"
+fi
+ensure_pacman_ignorepkg /etc/pacman.conf || echo -e "${YELLOW}⚠️ Không thể cập nhật IgnorePkg trong /etc/pacman.conf${NC}"
+if pacman -Q awww &> /dev/null; then
+    echo -e "${YELLOW}:: Phát hiện gói 'awww' gây xung đột với swww (Provides: swww). Đang gỡ bỏ awww...${NC}"
+    sudo pacman -Rdd --noconfirm awww
+fi
+if is_real_swww_pkg_installed && [[ -x "$HOME/.local/bin/swww" && -x "$HOME/.local/bin/swww-daemon" ]]; then
+    if pacman -Qi swww 2>/dev/null | grep -Eq '^Required By[[:space:]]*:[[:space:]]*None$'; then
+        echo -e "${BLUE}:: Gỡ bỏ bản ghi swww khỏi pacman DB (giữ nguyên ~/.local/bin/swww 0.9.5 để chặn gợi ý extra/awww)...${NC}"
+        sudo pacman -Rdd --noconfirm swww
+    fi
 fi
 
 # 3. Danh sách các gói cần thiết chuẩn hóa tương đương JaKooLit

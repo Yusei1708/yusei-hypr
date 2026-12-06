@@ -21,14 +21,22 @@ if command -v paru &> /dev/null || command -v yay &> /dev/null; then
   fi
   PACKAGES_LIB="$HOME/.local/share/yusei-hypr/scripts/02-packages.sh"
   if kitty -T update -e bash -c "
-    SWWW_PKG=\"\$HOME/.local/share/yusei-hypr/packages/swww-0.9.5-1-x86_64.pkg.tar.zst\"
     SWWW_BIN_DIR=\"\$HOME/.local/share/yusei-hypr/bin\"
+    if [ -x \"\$SWWW_BIN_DIR/swww\" ] && [ -x \"\$SWWW_BIN_DIR/swww-daemon\" ]; then
+      mkdir -p \"\$HOME/.local/bin\"
+      cp -f \"\$SWWW_BIN_DIR/swww\" \"\$HOME/.local/bin/swww\"
+      cp -f \"\$SWWW_BIN_DIR/swww-daemon\" \"\$HOME/.local/bin/swww-daemon\"
+      chmod +x \"\$HOME/.local/bin/swww\" \"\$HOME/.local/bin/swww-daemon\"
+    fi
     if pacman -Q awww >/dev/null 2>&1; then
-      echo ':: Removing conflicting awww package and locking bundled swww...'
+      echo ':: Removing conflicting awww package...'
       sudo pacman -Rdd --noconfirm awww || true
     fi
-    if [ -f \"\$SWWW_PKG\" ] && [ \"\$(pacman -Q swww 2>/dev/null | awk '{print \$1}')\" != 'swww' ]; then
-      sudo pacman -U --noconfirm \"\$SWWW_PKG\" || true
+    if [ -x \"\$HOME/.local/bin/swww\" ] && [ -x \"\$HOME/.local/bin/swww-daemon\" ] && pacman -Q swww >/dev/null 2>&1; then
+      if pacman -Qi swww 2>/dev/null | grep -Eq '^Required By[[:space:]]*:[[:space:]]*None$'; then
+        echo ':: Dropping swww from pacman DB (keeping standalone ~/.local/bin/swww 0.9.5)...'
+        sudo pacman -Rdd --noconfirm swww || true
+      fi
     fi
     if [ -f \"$PACKAGES_LIB\" ]; then
       YUSEI_PACKAGES_LIB_ONLY=1 source \"$PACKAGES_LIB\"
@@ -36,12 +44,6 @@ if command -v paru &> /dev/null || command -v yay &> /dev/null; then
     fi
     UPDATE_RC=0
     $AUR_CMD -Syu --ignore swww,awww || UPDATE_RC=\$?
-    if [ -x \"\$SWWW_BIN_DIR/swww\" ] && [ -x \"\$SWWW_BIN_DIR/swww-daemon\" ]; then
-      mkdir -p \"\$HOME/.local/bin\"
-      cp -f \"\$SWWW_BIN_DIR/swww\" \"\$HOME/.local/bin/swww\"
-      cp -f \"\$SWWW_BIN_DIR/swww-daemon\" \"\$HOME/.local/bin/swww-daemon\"
-      chmod +x \"\$HOME/.local/bin/swww\" \"\$HOME/.local/bin/swww-daemon\"
-    fi
     if ! pgrep -x swww-daemon >/dev/null 2>&1; then
       nohup \"\$HOME/.local/bin/swww-daemon\" --format xrgb >/dev/null 2>&1 &
       sleep 0.3
