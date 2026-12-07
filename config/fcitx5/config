@@ -1,0 +1,9 @@
+[Hotkey]
+# Disable solo modifier toggle (e.g., accidental Shift_L switching)
+AltTriggerKeys=
+
+[Behavior]
+# Keep a single explicit input method state across all windows (never auto-flip US <-> VN on focus change)
+ActiveByDefault=False
+resetStateWhenFocusIn=No
+ShareInputState=All

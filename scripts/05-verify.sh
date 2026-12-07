@@ -216,9 +216,17 @@ if pacman -Qi fcitx5 &>/dev/null && pacman -Qi fcitx5-unikey &>/dev/null; then
             in_i0 && /^Name=/ { sub(/^Name=/, ""); print; exit }
         ' "$CONFIG_HOME/fcitx5/profile" 2>/dev/null || true)"
         if [ -n "$FCITX_ITEM0" ] && [[ "$FCITX_ITEM0" != keyboard-* ]]; then
-            report_item "Gõ Tiếng Việt" "Fcitx5 Profile" "WARN" "Items/0=$FCITX_ITEM0 (nên đặt keyboard-us ở Items/0 để Rofi không bị kẹt preedit)"
+            report_item "Gõ Tiếng Việt" "Fcitx5 Profile" "WARN" "Items/0=$FCITX_ITEM0 (nên đặt keyboard-us ở Items/0 để giữ mặc định ổn định)"
         else
-            report_item "Gõ Tiếng Việt" "Fcitx5 + Unikey" "OK" "Bộ gõ tiếng Việt Fcitx5-Unikey đã sẵn sàng (Items/0=$FCITX_ITEM0)"
+            fcitx_share=""
+            if [ -f "$CONFIG_HOME/fcitx5/config" ]; then
+                fcitx_share="$(grep -E '^ShareInputState=' "$CONFIG_HOME/fcitx5/config" 2>/dev/null | head -n1 | cut -d= -f2 || true)"
+            fi
+            rofi_shim_state="thiếu shim"
+            if [ -f "$HOME/.local/lib/librofi-no-text-input.so" ]; then
+                rofi_shim_state="Rofi no-text-input shim sẵn sàng"
+            fi
+            report_item "Gõ Tiếng Việt" "Fcitx5 + Unikey" "OK" "Sẵn sàng (Items/0=$FCITX_ITEM0, ShareInputState=${fcitx_share:-default}, $rofi_shim_state)"
         fi
     else
         report_item "Gõ Tiếng Việt" "Fcitx5 + Unikey" "OK" "Bộ gõ tiếng Việt Fcitx5-Unikey đã sẵn sàng"

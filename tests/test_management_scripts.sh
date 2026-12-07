@@ -154,6 +154,7 @@ ln -sfn "$UNINST_HOME/.local/share/yusei-hypr/bin/waybar" "$UNINST_HOME/.local/b
 echo "#!/usr/bin/env bash" > "$UNINST_HOME/.local/share/yusei-hypr/bin/rofi"
 ln -sfn "$UNINST_HOME/.local/share/yusei-hypr/bin/rofi" "$UNINST_HOME/.local/bin/rofi"
 touch "$UNINST_HOME/.local/lib/libwaybar-hyprland.so"
+touch "$UNINST_HOME/.local/lib/librofi-no-text-input.so"
 echo "[Desktop Entry]" > "$UNINST_HOME/.local/share/applications/yusei-settings.desktop"
 
 cat <<'EOF' > "$UNINST_HOME/.bashrc"
@@ -242,6 +243,7 @@ assert_check "uninstall.sh -y restores PRE_INSTALL_BACKUP and cleans user bin/li
      [ ! -e '$UNINST_HOME/.local/bin/waybar' ] && \
      [ ! -e '$UNINST_HOME/.local/bin/rofi' ] && \
      [ ! -e '$UNINST_HOME/.local/lib/libwaybar-hyprland.so' ] && \
+     [ ! -e '$UNINST_HOME/.local/lib/librofi-no-text-input.so' ] && \
      [ ! -e '$UNINST_HOME/.local/share/applications/yusei-settings.desktop' ] && \
      [ ! -d '$UNINST_HOME/.local/share/yusei-hypr' ]"
 

@@ -79,7 +79,7 @@ _yusei_is_preserved_rel() {
             [[ "$rel" == "wallust.toml" ]] && return 0
             ;;
         fcitx5)
-            [[ "$rel" == "conf/unikey.conf" || "$rel" == "profile" ]] && return 0
+            [[ "$rel" == "conf/unikey.conf" || "$rel" == "profile" || "$rel" == "config" ]] && return 0
             ;;
     esac
     return 1
@@ -376,6 +376,15 @@ yusei_sync_local_runtime() {
                 mv -f "$so_tmp" "$HOME/.local/lib/libwaybar-hyprland.so"
             else
                 rm -f "$so_tmp"
+            fi
+        fi
+        if [[ -f "$repo_root/lib/rofi-no-text-input.c" ]] && command -v gcc >/dev/null 2>&1; then
+            local rofi_so_tmp="$HOME/.local/lib/.tmp.librofi-no-text-input.so.$$"
+            rm -f "$rofi_so_tmp"
+            if gcc -shared -fPIC -O2 "$repo_root/lib/rofi-no-text-input.c" -o "$rofi_so_tmp" -ldl 2>/dev/null; then
+                mv -f "$rofi_so_tmp" "$HOME/.local/lib/librofi-no-text-input.so"
+            else
+                rm -f "$rofi_so_tmp"
             fi
         fi
     fi

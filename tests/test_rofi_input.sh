@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# yusei-hypr: Rofi Input Method & Focus Stability Regression Test Suite
+# yusei-hypr: Rofi Native Wayland Input & Zero-IM-Switch Regression Test Suite
 # ==============================================================================
-# - Verifies bin/rofi exists, is executable, passes bash -n
-# - Verifies hyprland.lua (luac -p), keybinds, layer rules (no_anim), and
-#   keybinds_parser.py compatibility
+# - Verifies bin/rofi exists, is executable, passes bash -n, and never switches IM
+# - Verifies lib/rofi-no-text-input.c builds cleanly (-Wall -Wextra -Werror)
+# - Verifies hyprland.lua (luac -p), lua/*.lua, legacy confs, & keybinds_parser.py
+# - Verifies config/fcitx5/{config,profile,conf/unikey.conf} keep ShareInputState=All
+#   & AltTriggerKeys= (no cross-window or Shift_L auto-flip)
 # - Tests bin/rofi with isolated mock real-rofi & fcitx5-remote binaries:
-#   * CLI introspection passthrough (-h, -dump-config, -V)
-#   * Active (2) -> -c before rofi, -o after rofi exit
-#   * Inactive (1), Close (0), missing daemon, exit code preservation (1, 10)
-#   * dmenu stdin/stdout pipeline fidelity
-#   * SIGTERM signal toggle cleanup + restore
-#   * Concurrent/double-launch refcount protection
-#   * Rapid replacement handoff during post-exit grace window
+#   * CLI introspection passthrough (-dump-config, -V, -h, -e) skips LD_PRELOAD
+#   * Interactive invocations inject librofi-no-text-input.so cleanly
+#   * Zero calls to fcitx5-remote (zero US <-> VN switching)
+#   * dmenu pipeline stdin/stdout & exit code fidelity (1, 10)
+# - Tests compiled librofi-no-text-input.so via C harness:
+#   * Filters zwp_text_input_manager_v3 for rofi while forwarding other globals
+#   * Strips librofi-no-text-input.so from LD_PRELOAD for child processes
+#   * Passes zwp_text_input_manager_v3 through for non-rofi processes
 # ==============================================================================
 
 set -euo pipefail
@@ -27,31 +30,23 @@ BOLD='\033[1m'
 NC='\033[0m'
 
 ROFI_WRAPPER="$REPO_ROOT/bin/rofi"
+ROFI_SHIM_C="$REPO_ROOT/lib/rofi-no-text-input.c"
 HYPRLAND_LUA="$REPO_ROOT/config/hypr/hyprland.lua"
 HYPR_LUA_DIR="$REPO_ROOT/config/hypr/lua"
 KEYBINDS_CONF="$REPO_ROOT/config/hypr/legacy/keybinds.conf"
 RULES_CONF="$REPO_ROOT/config/hypr/legacy/rules.conf"
 STARTUP_APPS="$REPO_ROOT/config/hypr/UserConfigs/Startup_Apps.conf"
 PARSER_PY="$REPO_ROOT/config/hypr/scripts/keybinds_parser.py"
+FCITX_CONFIG="$REPO_ROOT/config/fcitx5/config"
+FCITX_PROFILE="$REPO_ROOT/config/fcitx5/profile"
+FCITX_UNIKEY="$REPO_ROOT/config/fcitx5/conf/unikey.conf"
 
 TMP_ROOT="$(mktemp -d -t yusei_rofi_test_XXXXXX)"
-BG_PIDS=()
-cleanup_rofi_suite() {
-    local p
-    for p in "${BG_PIDS[@]:-}"; do
-        kill "$p" 2>/dev/null || true
-        wait "$p" 2>/dev/null || true
-    done
-    rm -rf "$TMP_ROOT"
-}
-trap cleanup_rofi_suite EXIT
+trap 'rm -rf "$TMP_ROOT"' EXIT
 
-TOTAL_TESTS=14
-echo -e "${BLUE}${BOLD}:: [Test Suite] Rofi IME & Input Stability${NC}"
+TOTAL_TESTS=12
+echo -e "${BLUE}${BOLD}:: [Test Suite] Rofi Native Input & Zero-IM-Switch Stability${NC}"
 echo "1..${TOTAL_TESTS}"
-
-export FCITX5_BUSCTL_BIN=""
-export FCITX5_PROFILE_FILE="$TMP_ROOT/nonexistent_profile"
 
 TEST_INDEX=0
 PASSED=0
@@ -73,113 +68,54 @@ assert_check() {
     fi
 }
 
-# ------------------------------------------------------------------------------
-# Mock binaries (isolated real rofi & fcitx5-remote)
-# ------------------------------------------------------------------------------
+# Build sandboxed shim library & dummy valid preload .so for clean ld.so tests
+SHIM_SO="$TMP_ROOT/librofi-no-text-input.so"
+DUMMY_OTHER_SO="$TMP_ROOT/dummy_other.so"
+BUILD_LOG="$TMP_ROOT/shim_build.log"
+SHIM_BUILT=0
+if command -v gcc >/dev/null 2>&1 && [[ -f "$ROFI_SHIM_C" ]]; then
+    if gcc -shared -fPIC -O2 -Wall -Wextra -Werror "$ROFI_SHIM_C" -o "$SHIM_SO" -ldl >"$BUILD_LOG" 2>&1; then
+        printf 'void yusei_dummy_sym(void) {}\n' | gcc -shared -fPIC -x c - -o "$DUMMY_OTHER_SO" 2>/dev/null || true
+        SHIM_BUILT=1
+    fi
+fi
+
+# Isolated mocks for bin/rofi
 MOCK_BIN="$TMP_ROOT/bin"
 mkdir -p "$MOCK_BIN"
 
 cat <<'EOF' > "$MOCK_BIN/real-rofi"
 #!/usr/bin/env bash
 set -euo pipefail
-echo "ROFI_START args=$*" >> "${MOCK_LOG:?}"
+{
+    printf 'ROFI_START args=%s PRELOAD=%s\n' "$*" "${LD_PRELOAD:-}"
+} >> "${MOCK_LOG:?}"
 if [[ "${MOCK_READ_STDIN:-0}" == "1" ]]; then
     while IFS= read -r line; do
-        echo "STDIN:${line}" >> "$MOCK_LOG"
+        printf 'STDIN:%s\n' "$line" >> "$MOCK_LOG"
     done
     printf '%s\n' "${MOCK_STDOUT:-selected_item}"
 fi
-if [[ -n "${MOCK_MARKER_FILE:-}" ]]; then
-    printf '%s\n' "$$" > "$MOCK_MARKER_FILE"
-fi
-trap 'echo "ROFI_SIGTERM" >> "$MOCK_LOG"; exit 143' TERM
-if [[ -n "${MOCK_HOLD_SEC:-}" && "${MOCK_HOLD_SEC}" != "0" ]]; then
-    sleep "$MOCK_HOLD_SEC" &
-    wait $! || exit $?
-fi
-echo "ROFI_END" >> "${MOCK_LOG}"
 exit "${MOCK_EXIT:-0}"
 EOF
 
 cat <<'EOF' > "$MOCK_BIN/fcitx5-remote"
 #!/usr/bin/env bash
-set -euo pipefail
-STATE_FILE="${MOCK_FCITX_STATE_FILE:?}"
-IM_FILE="${MOCK_FCITX_IM_FILE:-}"
-LOG_FILE="${MOCK_LOG:?}"
-if [[ "${MOCK_FCITX_DEAD:-0}" == "1" ]]; then
-    exit 1
-fi
-case "${1:-}" in
-    --check)
-        echo "FCITX_CHECK" >> "$LOG_FILE"
-        exit 0
-        ;;
-    -q)
-        printf '%s\n' "${MOCK_FCITX_GROUP:-Default}"
-        exit 0
-        ;;
-    -n)
-        if [[ -n "$IM_FILE" && -f "$IM_FILE" ]]; then
-            cat "$IM_FILE"
-        fi
-        exit 0
-        ;;
-    -s)
-        target="${2:-}"
-        echo "FCITX_SET:${target}" >> "$LOG_FILE"
-        if [[ -n "$IM_FILE" ]]; then
-            printf '%s\n' "$target" > "$IM_FILE"
-        fi
-        if [[ "$target" == keyboard-* && "${MOCK_INVERTED_STATE:-0}" == "1" ]] || [[ "$target" != keyboard-* && "${MOCK_INVERTED_STATE:-0}" != "1" ]]; then
-            printf '2\n' > "$STATE_FILE"
-        else
-            printf '1\n' > "$STATE_FILE"
-        fi
-        exit 0
-        ;;
-    -c)
-        echo "FCITX_DEACTIVATE" >> "$LOG_FILE"
-        if [[ "${MOCK_INVERTED_STATE:-0}" == "1" && -n "$IM_FILE" ]]; then
-            printf 'unikey\n' > "$IM_FILE"
-        fi
-        printf '1\n' > "$STATE_FILE"
-        exit 0
-        ;;
-    -o)
-        echo "FCITX_ACTIVATE" >> "$LOG_FILE"
-        printf '2\n' > "$STATE_FILE"
-        exit 0
-        ;;
-    "")
-        cat "$STATE_FILE"
-        exit 0
-        ;;
-    *)
-        echo "FCITX_OTHER:$*" >> "$LOG_FILE"
-        exit 0
-        ;;
-esac
+printf 'FCITX_CALLED %s\n' "$*" >> "${MOCK_LOG:?}"
+exit 0
 EOF
 
-cat <<'EOF' > "$MOCK_BIN/busctl"
-#!/usr/bin/env bash
-set -euo pipefail
-if [[ -n "${MOCK_BUSCTL_OUTPUT:-}" ]]; then
-    printf '%s\n' "$MOCK_BUSCTL_OUTPUT"
-    exit 0
-fi
-exit 1
-EOF
+chmod +x "$MOCK_BIN/real-rofi" "$MOCK_BIN/fcitx5-remote"
 
-chmod +x "$MOCK_BIN/real-rofi" "$MOCK_BIN/fcitx5-remote" "$MOCK_BIN/busctl"
+# 1. Wrapper check (zero fcitx5-remote / busctl toggling)
+assert_check "bin/rofi exists, is executable, passes bash -n, and never calls fcitx5-remote or busctl" \
+    "[ -f '$ROFI_WRAPPER' ] && [ -x '$ROFI_WRAPPER' ] && bash -n '$ROFI_WRAPPER' && ! grep -qE 'fcitx5-remote|busctl' '$ROFI_WRAPPER'"
 
-# ------------------------------------------------------------------------------
-# 1-4: Static & Config Validation
-# ------------------------------------------------------------------------------
-assert_check "bin/rofi exists, is executable, and passes bash -n syntax check" \
-    "[ -f '$ROFI_WRAPPER' ] && [ -x '$ROFI_WRAPPER' ] && bash -n '$ROFI_WRAPPER'"
+# 2. C shim build check
+assert_check "lib/rofi-no-text-input.c builds cleanly (-Wall -Wextra -Werror) without linking libwayland-client" \
+    "[ '$SHIM_BUILT' -eq 1 ] && ! ldd '$SHIM_SO' 2>/dev/null | grep -q 'libwayland-client'"
 
+# 3. Hyprland Lua config check
 check_lua_rofi_config() {
     if command -v luac >/dev/null 2>&1; then
         luac -p "$HYPRLAND_LUA" "$HYPR_LUA_DIR"/*.lua
@@ -192,9 +128,10 @@ check_lua_rofi_config() {
     ! grep -qE 'layer_rule\(.*namespace\s*=\s*"rofi".*no_anim\s*=\s*true' "$HYPR_LUA_DIR/rules.lua"
 }
 
-assert_check "hyprland.lua passes luac -p and configures release binds, PATH prefix check, and rofi layer blur with animation enabled" \
+assert_check "hyprland.lua and lua/*.lua pass luac -p and configure release binds, PATH prefix, and rofi layer rules" \
     "check_lua_rofi_config"
 
+# 4. Legacy conf & Startup_Apps check
 check_conf_files() {
     grep -qE '^binddr = \$mainMod, D, app launcher, exec, pkill -x rofi \|\| rofi ' "$KEYBINDS_CONF"
     grep -qE '^binddr = \$mainMod CTRL, S, window switcher, exec, rofi -show window' "$KEYBINDS_CONF"
@@ -204,9 +141,25 @@ check_conf_files() {
     [ ! -d "$REPO_ROOT/config/hypr/configs" ]
 }
 
-assert_check "keybinds.conf, rules.conf, and Startup_Apps.conf match Rofi IME stability policy (and legacy configs/ removed)" \
+assert_check "legacy/keybinds.conf, legacy/rules.conf, and Startup_Apps.conf match stability policy (no legacy configs/)" \
     "check_conf_files"
 
+# 5. Fcitx5 defaults prevent auto US <-> VN switching
+check_fcitx5_defaults() {
+    [ -f "$FCITX_CONFIG" ] && \
+    grep -qx 'ShareInputState=All' "$FCITX_CONFIG" && \
+    grep -qx 'resetStateWhenFocusIn=No' "$FCITX_CONFIG" && \
+    grep -qx 'AltTriggerKeys=' "$FCITX_CONFIG" && \
+    [ -f "$FCITX_PROFILE" ] && \
+    awk '/^\[Groups\/0\/Items\/0\]/{in0=1;next}/^\[/{in0=0}in0&&/^Name=keyboard-us$/{ok=1}END{exit ok?0:1}' "$FCITX_PROFILE" && \
+    [ -f "$FCITX_UNIKEY" ] && \
+    grep -qx 'ModifySurroundingText=True' "$FCITX_UNIKEY"
+}
+
+assert_check "config/fcitx5/{config,profile,conf/unikey.conf} set ShareInputState=All, AltTriggerKeys=, Items/0=keyboard-us, ModifySurroundingText=True" \
+    "check_fcitx5_defaults"
+
+# 6. keybinds_parser.py compatibility
 check_parser_compat() {
     if ! command -v python3 >/dev/null 2>&1; then
         return 0
@@ -231,429 +184,222 @@ assert any("SUPER+D" in item and "app launcher" in item for item in conf_fmt), c
 PY
 }
 
-assert_check "keybinds_parser.py parses updated hyprland.lua and keybinds.conf cleanly including SUPER+D" \
+assert_check "keybinds_parser.py parses modular hyprland.lua and legacy/keybinds.conf cleanly including SUPER+D" \
     "check_parser_compat"
 
-# ------------------------------------------------------------------------------
-# 5: CLI introspection passthrough
-# ------------------------------------------------------------------------------
+# 7. CLI introspection flags skip LD_PRELOAD & fcitx5-remote
 test_passthrough() {
-    local d="$TMP_ROOT/t5"
-    mkdir -p "$d"
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
-
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    ROFI_IM_STATE_DIR="$d/state" \
-        "$ROFI_WRAPPER" -dump-config >/dev/null
-
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    ROFI_IM_STATE_DIR="$d/state" \
-        "$ROFI_WRAPPER" -V >/dev/null
-
-    ! grep -q 'FCITX_' "$d/log" && grep -q 'ROFI_START args=-dump-config' "$d/log" && grep -q 'ROFI_START args=-V' "$d/log"
-}
-
-assert_check "CLI introspection flags (-dump-config, -V) pass through directly without querying fcitx5-remote" \
-    "test_passthrough"
-
-# ------------------------------------------------------------------------------
-# 6: Active (2) -> Deactivate (-c) before Rofi, Restore (-o) after Rofi
-# ------------------------------------------------------------------------------
-test_active_cycle() {
-    local d="$TMP_ROOT/t6"
-    mkdir -p "$d"
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
-
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-        "$ROFI_WRAPPER" -show drun >/dev/null
-
-    local expected=$'FCITX_CHECK\nFCITX_DEACTIVATE\nROFI_START args=-show drun\nROFI_END\nFCITX_ACTIVATE'
-    [ "$(cat "$d/log")" = "$expected" ] && [ "$(cat "$d/fcitx_state")" = "2" ]
-}
-
-assert_check "Active Fcitx5 (2) is deactivated before launching rofi and restored after exit" \
-    "test_active_cycle"
-
-# ------------------------------------------------------------------------------
-# 7: Inactive (1), Close (0), Dead daemon & exit codes (1, 10)
-# ------------------------------------------------------------------------------
-test_inactive_and_exit_codes() {
     local d="$TMP_ROOT/t7"
     mkdir -p "$d"
     : > "$d/log"
 
-    printf '1\n' > "$d/fcitx_state"
-    set +e
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_EXIT=10 \
-    ROFI_IM_STATE_DIR="$d/state" \
-        "$ROFI_WRAPPER" -dmenu >/dev/null
-    local rc10=$?
-    set -e
+    for flag in "-dump-config" "-V" "-h"; do
+        ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+        ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" \
+        MOCK_LOG="$d/log" \
+        PATH="$MOCK_BIN:$PATH" \
+            "$ROFI_WRAPPER" "$flag" >/dev/null
+    done
 
-    printf '0\n' > "$d/fcitx_state"
-    set +e
     ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
+    ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" \
     MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_EXIT=1 \
-    ROFI_IM_STATE_DIR="$d/state" \
-        "$ROFI_WRAPPER" -dmenu >/dev/null
-    local rc1=$?
-    set -e
+    PATH="$MOCK_BIN:$PATH" \
+        "$ROFI_WRAPPER" -e "msg" >/dev/null
 
-    set +e
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_FCITX_DEAD=1 \
-    MOCK_EXIT=1 \
-    ROFI_IM_STATE_DIR="$d/state" \
-        "$ROFI_WRAPPER" -dmenu >/dev/null
-    local rc_dead=$?
-    set -e
-
-    [ "$rc10" -eq 10 ] && [ "$rc1" -eq 1 ] && [ "$rc_dead" -eq 1 ] && \
-    ! grep -qE 'FCITX_(ACTIVATE|DEACTIVATE)' "$d/log"
+    ! grep -q 'FCITX_CALLED' "$d/log" && \
+    ! grep -q 'librofi-no-text-input.so' "$d/log" && \
+    grep -q 'ROFI_START args=-dump-config' "$d/log" && \
+    grep -q 'ROFI_START args=-V' "$d/log" && \
+    grep -q 'ROFI_START args=-h' "$d/log" && \
+    grep -q 'ROFI_START args=-e msg' "$d/log"
 }
 
-assert_check "Inactive (1), Close (0), and dead fcitx5 do not toggle IME state and preserve exit codes (1, 10)" \
-    "test_inactive_and_exit_codes"
+assert_check "CLI introspection flags (-dump-config, -V, -h, -e) pass through without LD_PRELOAD or fcitx5 calls" \
+    "test_passthrough"
 
-# ------------------------------------------------------------------------------
-# 8: dmenu pipe stdin/stdout integrity
-# ------------------------------------------------------------------------------
-test_dmenu_pipe() {
+# 8. Interactive run injects LD_PRELOAD without duplicating or calling fcitx5-remote
+test_interactive_preload() {
     local d="$TMP_ROOT/t8"
     mkdir -p "$d"
     : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
+
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" \
+    MOCK_LOG="$d/log" \
+    PATH="$MOCK_BIN:$PATH" \
+        "$ROFI_WRAPPER" -show drun >/dev/null
+
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" \
+    LD_PRELOAD="$DUMMY_OTHER_SO" \
+    MOCK_LOG="$d/log" \
+    PATH="$MOCK_BIN:$PATH" \
+        "$ROFI_WRAPPER" -show drun >/dev/null
+
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
+    ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" \
+    LD_PRELOAD="$SHIM_SO:$DUMMY_OTHER_SO" \
+    MOCK_LOG="$d/log" \
+    PATH="$MOCK_BIN:$PATH" \
+        "$ROFI_WRAPPER" -show window >/dev/null
+
+    ! grep -q 'FCITX_CALLED' "$d/log" && \
+    grep -q "PRELOAD=${SHIM_SO}$" "$d/log" && \
+    grep -q "PRELOAD=${SHIM_SO}:${DUMMY_OTHER_SO}$" "$d/log" && \
+    [ "$(grep -c "PRELOAD=${SHIM_SO}:${DUMMY_OTHER_SO}$" "$d/log")" -eq 2 ]
+}
+
+assert_check "Interactive runs inject librofi-no-text-input.so cleanly, preserve existing LD_PRELOAD without duplicates, and never call fcitx5-remote" \
+    "test_interactive_preload"
+
+# 9. dmenu stdin/stdout & exit code fidelity (1, 10)
+test_dmenu_and_exit_codes() {
+    local d="$TMP_ROOT/t9"
+    mkdir -p "$d"
+    : > "$d/log"
 
     local out
     out="$(printf 'alpha\nbeta\ngamma\n' | \
         ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-        FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
+        ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" \
         MOCK_LOG="$d/log" \
-        MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
         MOCK_READ_STDIN=1 \
         MOCK_STDOUT="beta" \
-        ROFI_IM_STATE_DIR="$d/state" \
-        ROFI_IM_RESTORE_DELAY="0.01" \
+        PATH="$MOCK_BIN:$PATH" \
         "$ROFI_WRAPPER" -dmenu -i)"
 
-    [ "$out" = "beta" ] && \
-    grep -q 'STDIN:alpha' "$d/log" && \
-    grep -q 'STDIN:beta' "$d/log" && \
-    grep -q 'STDIN:gamma' "$d/log" && \
-    grep -q 'FCITX_ACTIVATE' "$d/log"
-}
-
-assert_check "dmenu pipeline preserves full stdin rows and stdout selection verbatim" \
-    "test_dmenu_pipe"
-
-# ------------------------------------------------------------------------------
-# 9: SIGTERM toggle forwards to child and restores IME once
-# ------------------------------------------------------------------------------
-test_sigterm_toggle() {
-    local d="$TMP_ROOT/t9"
-    mkdir -p "$d"
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
-
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_HOLD_SEC=5 \
-    MOCK_MARKER_FILE="$d/child.pid" \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-        "$ROFI_WRAPPER" -show drun >/dev/null &
-    local wrap_pid=$!
-    BG_PIDS+=("$wrap_pid")
-
-    local i
-    for ((i = 0; i < 40; i++)); do
-        [[ -s "$d/child.pid" ]] && break
-        sleep 0.02
-    done
-    [[ -s "$d/child.pid" ]] || return 1
-
-    kill -TERM "$wrap_pid"
-    local rc=0
-    wait "$wrap_pid" || rc=$?
-
-    [ "$rc" -eq 143 ] && \
-    grep -q 'ROFI_SIGTERM' "$d/log" && \
-    [ "$(grep -c 'FCITX_ACTIVATE' "$d/log")" -eq 1 ] && \
-    [ "$(cat "$d/fcitx_state")" = "2" ]
-}
-
-assert_check "SIGTERM toggle forwards kill to child rofi and restores Fcitx5 Active (2) cleanly" \
-    "test_sigterm_toggle"
-
-# ------------------------------------------------------------------------------
-# 10: Concurrent/failed second rofi does not restore early while primary is open
-# ------------------------------------------------------------------------------
-test_concurrent_no_early_restore() {
-    local d="$TMP_ROOT/t10"
-    mkdir -p "$d"
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
-
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_HOLD_SEC=0.30 \
-    MOCK_MARKER_FILE="$d/primary.pid" \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-        "$ROFI_WRAPPER" -show drun >/dev/null &
-    local p1=$!
-    BG_PIDS+=("$p1")
-
-    local i
-    for ((i = 0; i < 40; i++)); do
-        [[ -s "$d/primary.pid" ]] && break
-        sleep 0.01
-    done
-    [[ -s "$d/primary.pid" ]] || return 1
-
     set +e
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_HOLD_SEC=0 \
-    MOCK_EXIT=1 \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-        "$ROFI_WRAPPER" -show drun >/dev/null
-    local p2_rc=$?
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" MOCK_LOG="$d/log" MOCK_EXIT=10 PATH="$MOCK_BIN:$PATH" "$ROFI_WRAPPER" -dmenu >/dev/null
+    local rc10=$?
+    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" ROFI_NO_TEXT_INPUT_LIB="$SHIM_SO" MOCK_LOG="$d/log" MOCK_EXIT=1 PATH="$MOCK_BIN:$PATH" "$ROFI_WRAPPER" -dmenu >/dev/null
+    local rc1=$?
     set -e
 
-    # Primary is still alive right after p2 exited: state must still be Inactive (1)
-    local mid_state mid_activations
-    mid_state="$(cat "$d/fcitx_state")"
-    mid_activations="$(grep -c 'FCITX_ACTIVATE' "$d/log" || true)"
-
-    wait "$p1"
-
-    [ "$p2_rc" -eq 1 ] && \
-    [ "$mid_state" = "1" ] && \
-    [ "$mid_activations" -eq 0 ] && \
-    [ "$(grep -c 'FCITX_ACTIVATE' "$d/log")" -eq 1 ] && \
-    [ "$(cat "$d/fcitx_state")" = "2" ]
+    [ "$out" = "beta" ] && [ "$rc10" -eq 10 ] && [ "$rc1" -eq 1 ] && \
+    grep -q 'STDIN:alpha' "$d/log" && grep -q 'STDIN:beta' "$d/log" && grep -q 'STDIN:gamma' "$d/log" && \
+    ! grep -q 'FCITX_CALLED' "$d/log"
 }
 
-assert_check "Concurrent failed second rofi leaves IM inactive while primary stays open and restores once at final exit" \
-    "test_concurrent_no_early_restore"
+assert_check "dmenu pipe preserves stdin/stdout and exit codes (1, 10) with zero fcitx5 calls" \
+    "test_dmenu_and_exit_codes"
 
-# ------------------------------------------------------------------------------
-# 11: Replacement relaunch inside post-exit restore grace delay inherits SAVED_ACTIVE
-# ------------------------------------------------------------------------------
-test_grace_window_handoff() {
-    local d="$TMP_ROOT/t11"
-    mkdir -p "$d"
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
+# 10-12: Compiled C harness verifying wl_registry filtering, LD_PRELOAD sanitization, and process isolation
+HARNESS_DIR="$TMP_ROOT/harness"
+mkdir -p "$HARNESS_DIR"
+cat <<'EOF' > "$HARNESS_DIR/mock_wl.c"
+#include <stdint.h>
+#include <stddef.h>
 
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_HOLD_SEC=0.02 \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.25" \
-        "$ROFI_WRAPPER" -show drun >/dev/null &
-    local p1=$!
-    BG_PIDS+=("$p1")
+struct wl_proxy {
+    const char *cls;
+    void (**impl)(void);
+    void *data;
+};
 
-    # Wait until p1's ROFI_END is logged (so p1 is inside its 0.25s restore grace delay)
-    local i
-    for ((i = 0; i < 40; i++)); do
-        grep -q 'ROFI_END' "$d/log" && break
-        sleep 0.01
-    done
-    grep -q 'ROFI_END' "$d/log" || return 1
-
-    # Launch replacement rofi while live fcitx5 state is temporarily 1
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_HOLD_SEC=0.35 \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.02" \
-        "$ROFI_WRAPPER" -dmenu >/dev/null
-
-    wait "$p1"
-
-    [ "$(grep -c 'FCITX_ACTIVATE' "$d/log")" -eq 1 ] && \
-    [ "$(cat "$d/fcitx_state")" = "2" ] && \
-    tail -n 1 "$d/log" | grep -q '^FCITX_ACTIVATE$'
+int wl_proxy_add_listener(struct wl_proxy *proxy, void (**implementation)(void), void *data) {
+    proxy->impl = implementation;
+    proxy->data = data;
+    return 0;
 }
 
-assert_check "Replacement rofi during restore grace delay inherits active IM state and restores once at end" \
-    "test_grace_window_handoff"
-
-# ------------------------------------------------------------------------------
-# 12: Normal profile (Items/0=keyboard-us, Items/1=unikey) switches via -s
-# ------------------------------------------------------------------------------
-test_normal_profile_im_switch() {
-    local d="$TMP_ROOT/t12"
-    mkdir -p "$d"
-    cat <<'EOF' > "$d/profile"
-[Groups/0]
-Name=Default
-Default Layout=us
-DefaultIM=unikey
-
-[Groups/0/Items/0]
-Name=keyboard-us
-
-[Groups/0/Items/1]
-Name=unikey
+const char *wl_proxy_get_class(struct wl_proxy *proxy) {
+    return proxy ? proxy->cls : NULL;
+}
 EOF
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
-    printf 'unikey\n' > "$d/fcitx_im"
 
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    FCITX5_PROFILE_FILE="$d/profile" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-        "$ROFI_WRAPPER" -show drun >/dev/null
+cat <<'EOF' > "$HARNESS_DIR/wl_mock_harness.c"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 
-    local expected=$'FCITX_CHECK\nFCITX_SET:keyboard-us\nROFI_START args=-show drun\nROFI_END\nFCITX_SET:unikey'
-    [ "$(cat "$d/log")" = "$expected" ] && [ "$(cat "$d/fcitx_im")" = "unikey" ] || return 1
+struct wl_proxy {
+    const char *cls;
+    void (**impl)(void);
+    void *data;
+};
 
-    : > "$d/log"
-    printf '1\n' > "$d/fcitx_state"
-    printf 'keyboard-us\n' > "$d/fcitx_im"
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    FCITX5_PROFILE_FILE="$d/profile" \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-        "$ROFI_WRAPPER" -show drun >/dev/null
+extern int wl_proxy_add_listener(struct wl_proxy *proxy, void (**implementation)(void), void *data);
 
-    ! grep -qE 'FCITX_(SET|DEACTIVATE|ACTIVATE)' "$d/log" && [ "$(cat "$d/fcitx_im")" = "keyboard-us" ]
+static void on_global(void *data, struct wl_proxy *reg, uint32_t name, const char *iface, uint32_t ver) {
+    (void)data; (void)reg;
+    printf("GLOBAL:%u:%s:%u\n", name, iface, ver);
 }
 
-assert_check "Normal Fcitx5 profile switches unikey -> keyboard-us via -s and leaves keyboard-us untouched" \
-    "test_normal_profile_im_switch"
-
-# ------------------------------------------------------------------------------
-# 13: Inverted profile (Items/0=unikey, Items/1=keyboard-gb) with busctl lookup
-# ------------------------------------------------------------------------------
-test_inverted_profile_im_switch() {
-    local d="$TMP_ROOT/t13"
-    mkdir -p "$d"
-    : > "$d/log"
-    printf '1\n' > "$d/fcitx_state"
-    printf 'unikey\n' > "$d/fcitx_im"
-
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    FCITX5_BUSCTL_BIN="$MOCK_BIN/busctl" \
-    MOCK_BUSCTL_OUTPUT='sa(ss) "us" 2 "unikey" "us" "keyboard-gb" ""' \
-    MOCK_INVERTED_STATE=1 \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-    ROFI_IM_GUARD_POLLS="0" \
-        "$ROFI_WRAPPER" -show drun >/dev/null
-
-    local expected=$'FCITX_CHECK\nFCITX_SET:keyboard-gb\nROFI_START args=-show drun\nROFI_END\nFCITX_SET:unikey'
-    [ "$(cat "$d/log")" = "$expected" ] && [ "$(cat "$d/fcitx_im")" = "unikey" ] || return 1
-
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
-    printf 'keyboard-gb\n' > "$d/fcitx_im"
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    FCITX5_BUSCTL_BIN="$MOCK_BIN/busctl" \
-    MOCK_BUSCTL_OUTPUT='sa(ss) "us" 2 "unikey" "us" "keyboard-gb" ""' \
-    MOCK_INVERTED_STATE=1 \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-    ROFI_IM_GUARD_POLLS="0" \
-        "$ROFI_WRAPPER" -show drun >/dev/null
-
-    ! grep -qE 'FCITX_(SET|DEACTIVATE|ACTIVATE)' "$d/log" && [ "$(cat "$d/fcitx_im")" = "keyboard-gb" ]
+static void on_remove(void *data, struct wl_proxy *reg, uint32_t name) {
+    (void)data; (void)reg;
+    printf("REMOVE:%u\n", name);
 }
 
-assert_check "Inverted Fcitx5 profile (Items/0=unikey) switches to keyboard-gb even when state=1 and avoids -c when already keyboard-gb" \
-    "test_inverted_profile_im_switch"
+int main(void) {
+    const char *env_preload = getenv("LD_PRELOAD");
+    printf("ENV_PRELOAD=%s\n", env_preload ? env_preload : "<unset>");
 
-# ------------------------------------------------------------------------------
-# 14: Post-focus guard catches Wayland new-IC reset to Items/0=unikey
-# ------------------------------------------------------------------------------
-test_inverted_post_focus_guard() {
-    local d="$TMP_ROOT/t14"
-    mkdir -p "$d"
-    : > "$d/log"
-    printf '2\n' > "$d/fcitx_state"
-    printf 'keyboard-gb\n' > "$d/fcitx_im"
+    struct wl_proxy reg = { .cls = "wl_registry", .impl = NULL, .data = NULL };
+    void (*reg_funcs[2])(void) = { (void (*)(void))on_global, (void (*)(void))on_remove };
+    wl_proxy_add_listener(&reg, reg_funcs, NULL);
 
-    ROFI_REAL_BIN="$MOCK_BIN/real-rofi" \
-    FCITX5_REMOTE_BIN="$MOCK_BIN/fcitx5-remote" \
-    FCITX5_BUSCTL_BIN="$MOCK_BIN/busctl" \
-    MOCK_BUSCTL_OUTPUT='sa(ss) "us" 2 "unikey" "us" "keyboard-gb" ""' \
-    MOCK_INVERTED_STATE=1 \
-    MOCK_LOG="$d/log" \
-    MOCK_FCITX_STATE_FILE="$d/fcitx_state" \
-    MOCK_FCITX_IM_FILE="$d/fcitx_im" \
-    MOCK_HOLD_SEC=0.25 \
-    ROFI_IM_STATE_DIR="$d/state" \
-    ROFI_IM_RESTORE_DELAY="0.01" \
-    ROFI_IM_GUARD_POLLS="6" \
-    ROFI_IM_GUARD_INTERVAL="0.02" \
-        "$ROFI_WRAPPER" -show drun >/dev/null &
-    local p=$!
-    BG_PIDS+=("$p")
+    typedef void (*global_fn)(void *, struct wl_proxy *, uint32_t, const char *, uint32_t);
+    typedef void (*remove_fn)(void *, struct wl_proxy *, uint32_t);
 
-    sleep 0.03
-    printf 'unikey\n' > "$d/fcitx_im"
-    wait "$p"
+    ((global_fn)reg.impl[0])(reg.data, &reg, 1, "wl_compositor", 6);
+    ((global_fn)reg.impl[0])(reg.data, &reg, 2, "zwp_text_input_manager_v3", 1);
+    ((global_fn)reg.impl[0])(reg.data, &reg, 3, "wl_seat", 9);
+    ((global_fn)reg.impl[0])(reg.data, &reg, 4, "zwlr_layer_shell_v1", 4);
+    ((remove_fn)reg.impl[1])(reg.data, &reg, 4);
 
-    grep -q 'FCITX_SET:keyboard-gb' "$d/log" && [ "$(cat "$d/fcitx_im")" = "keyboard-gb" ]
+    return 0;
+}
+EOF
+
+HARNESS_ROFI="$HARNESS_DIR/rofi"
+HARNESS_OTHER="$HARNESS_DIR/other_proc"
+HARNESS_OK=0
+if command -v gcc >/dev/null 2>&1; then
+    if gcc -shared -fPIC -O2 -Wall -Wextra "$HARNESS_DIR/mock_wl.c" -o "$HARNESS_DIR/libmock_wl.so" 2>/dev/null && \
+       gcc -O2 -Wall -Wextra "$HARNESS_DIR/wl_mock_harness.c" -L"$HARNESS_DIR" -lmock_wl "-Wl,-rpath,$HARNESS_DIR" -o "$HARNESS_ROFI" 2>/dev/null; then
+        cp -f "$HARNESS_ROFI" "$HARNESS_OTHER"
+        chmod +x "$HARNESS_ROFI" "$HARNESS_OTHER"
+        HARNESS_OK=1
+    fi
+fi
+
+test_c_shim_filters_rofi() {
+    [ "$HARNESS_OK" -eq 1 ] && [ "$SHIM_BUILT" -eq 1 ] || return 1
+    local out
+    out="$(LD_PRELOAD="$SHIM_SO" "$HARNESS_ROFI")"
+    grep -q '^GLOBAL:1:wl_compositor:6$' <<< "$out" && \
+    grep -q '^GLOBAL:3:wl_seat:9$' <<< "$out" && \
+    grep -q '^GLOBAL:4:zwlr_layer_shell_v1:4$' <<< "$out" && \
+    grep -q '^REMOVE:4$' <<< "$out" && \
+    ! grep -q 'zwp_text_input_manager_v3' <<< "$out"
 }
 
-assert_check "Post-focus guard switches newly mapped Rofi IC off Items/0=unikey back to keyboard-gb" \
-    "test_inverted_post_focus_guard"
+assert_check "librofi-no-text-input.so drops zwp_text_input_manager_v3 for rofi while forwarding all other globals and removals" \
+    "test_c_shim_filters_rofi"
+
+test_c_shim_strips_child_preload() {
+    [ "$HARNESS_OK" -eq 1 ] && [ "$SHIM_BUILT" -eq 1 ] || return 1
+    local out_single out_multi
+    out_single="$(LD_PRELOAD="$SHIM_SO" "$HARNESS_ROFI")"
+    out_multi="$(LD_PRELOAD="$SHIM_SO:$DUMMY_OTHER_SO" "$HARNESS_ROFI")"
+
+    grep -qx 'ENV_PRELOAD=<unset>' <<< "$out_single" && \
+    grep -qx "ENV_PRELOAD=${DUMMY_OTHER_SO}" <<< "$out_multi"
+}
+
+assert_check "librofi-no-text-input.so strips itself from LD_PRELOAD at startup so child apps launched by Rofi keep full Fcitx5 IME" \
+    "test_c_shim_strips_child_preload"
+
+test_c_shim_ignores_other_procs() {
+    [ "$HARNESS_OK" -eq 1 ] && [ "$SHIM_BUILT" -eq 1 ] || return 1
+    local out
+    out="$(LD_PRELOAD="$SHIM_SO" "$HARNESS_OTHER")"
+    grep -q '^GLOBAL:2:zwp_text_input_manager_v3:1$' <<< "$out"
+}
+
+assert_check "librofi-no-text-input.so passes zwp_text_input_manager_v3 untouched for non-rofi processes" \
+    "test_c_shim_ignores_other_procs"
 
 echo ""
 echo -e "${BOLD}Summary: ${GREEN}${PASSED} passed${NC}, ${RED}${FAILED} failed${NC} (total ${TOTAL_TESTS})"
@@ -662,4 +408,3 @@ if [[ $FAILED -gt 0 ]]; then
     printf ' - %s\n' "${FAILED_LIST[@]}"
     exit 1
 fi
-exit 0

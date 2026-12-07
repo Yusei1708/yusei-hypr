@@ -738,7 +738,7 @@ cleanup_user_artifacts() {
     if [[ -d "$LOCAL_LIB_DIR" ]]; then
         shopt -s nullglob
         local lib_file
-        for lib_file in "$LOCAL_LIB_DIR"/libwaybar-hyprland*; do
+        for lib_file in "$LOCAL_LIB_DIR"/libwaybar-hyprland* "$LOCAL_LIB_DIR"/librofi-no-text-input*; do
             if [[ -e "$lib_file" || -L "$lib_file" ]]; then
                 if [ "$DRY_RUN" = "true" ]; then
                     echo -e "${YELLOW}[DRY-RUN] Sẽ xóa thư viện: ${lib_file}${NC}"

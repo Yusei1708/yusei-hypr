@@ -84,8 +84,9 @@ assert_check "Template userprefs.conf contains all 5 required configuration sect
 assert_check "legacy/hyprland.conf sources userprefs.conf as Layer 8" \
     "grep -qE 'source\s*=\s*(~/\.config/hypr/userprefs\.conf|\.\.?/userprefs\.conf)' '$HYPRLAND_CONF' 2>/dev/null"
 
-assert_check "Default fcitx5 unikey.conf exists and enables ModifySurroundingText=True" \
-    "[ -f '$REPO_ROOT/config/fcitx5/conf/unikey.conf' ] && grep -qx 'ModifySurroundingText=True' '$REPO_ROOT/config/fcitx5/conf/unikey.conf'"
+assert_check "Default fcitx5 unikey.conf + config exist with ModifySurroundingText=True, ShareInputState=All, AltTriggerKeys=" \
+    "[ -f '$REPO_ROOT/config/fcitx5/conf/unikey.conf' ] && grep -qx 'ModifySurroundingText=True' '$REPO_ROOT/config/fcitx5/conf/unikey.conf' && \
+     [ -f '$REPO_ROOT/config/fcitx5/config' ] && grep -qx 'ShareInputState=All' '$REPO_ROOT/config/fcitx5/config' && grep -qx 'AltTriggerKeys=' '$REPO_ROOT/config/fcitx5/config'"
 
 # ------------------------------------------------------------------------------
 # 2. Config Isolation in Sandbox (Non-destructive Overlay & Preserved Files)
@@ -144,6 +145,7 @@ cat <<'EOF' > "$MOCK_HOME/.config/fcitx5/conf/unikey.conf"
 InputMethod=VNI
 EOF
 echo '# Custom profile marker' > "$MOCK_HOME/.config/fcitx5/profile"
+echo '# Custom config marker' > "$MOCK_HOME/.config/fcitx5/config"
 
 # Execute 04-install-configs.sh with all user XDG dirs isolated inside MOCK_HOME
 assert_check "04-install-configs.sh exits 0 during non-destructive overlay" \
@@ -174,10 +176,11 @@ assert_check "04-install-configs.sh preserves waybar, rofi, and kitty user confi
      grep -q 'custom_kitty_conf_marker' '$MOCK_HOME/.config/kitty/kitty.conf' && \
      grep -q 'custom_kitty_theme_marker' '$MOCK_HOME/.config/kitty/kitty-themes/CustomPreset.conf'"
 
-assert_check "04-install-configs.sh preserves existing fcitx5 unikey.conf and profile" \
+assert_check "04-install-configs.sh preserves existing fcitx5 unikey.conf, profile, and config" \
     "grep -q 'Custom unikey marker' '$MOCK_HOME/.config/fcitx5/conf/unikey.conf' && \
      grep -q 'InputMethod=VNI' '$MOCK_HOME/.config/fcitx5/conf/unikey.conf' && \
-     grep -q 'Custom profile marker' '$MOCK_HOME/.config/fcitx5/profile'"
+     grep -q 'Custom profile marker' '$MOCK_HOME/.config/fcitx5/profile' && \
+     grep -q 'Custom config marker' '$MOCK_HOME/.config/fcitx5/config'"
 
 # Overlay case where pre-existing animations.conf lacks fadeDpms
 mkdir -p "$MOCK_ANIM_HOME/.config/hypr"
@@ -319,6 +322,9 @@ mkdir -p "$MOCK_ATOMIC_HOME/.local/lib" "$MOCK_ATOMIC_HOME/.config/hypr/UserConf
 printf 'OLD_MAPPED_INODE' > "$MOCK_ATOMIC_HOME/.local/lib/libwaybar-hyprland.so"
 ln -f "$MOCK_ATOMIC_HOME/.local/lib/libwaybar-hyprland.so" "$MOCK_ATOMIC_HOME/.local/lib/libwaybar-hyprland.so.hardlink"
 OLD_INODE="$(stat -c %i "$MOCK_ATOMIC_HOME/.local/lib/libwaybar-hyprland.so.hardlink")"
+printf 'OLD_ROFI_INODE' > "$MOCK_ATOMIC_HOME/.local/lib/librofi-no-text-input.so"
+ln -f "$MOCK_ATOMIC_HOME/.local/lib/librofi-no-text-input.so" "$MOCK_ATOMIC_HOME/.local/lib/librofi-no-text-input.so.hardlink"
+OLD_ROFI_INODE="$(stat -c %i "$MOCK_ATOMIC_HOME/.local/lib/librofi-no-text-input.so.hardlink")"
 
 cat <<'EOF' > "$MOCK_ATOMIC_HOME/.config/hypr/UserConfigs/UserAnimations.conf"
 animations {
@@ -327,10 +333,12 @@ animations {
 EOF
 echo '# stale userscript' > "$MOCK_ATOMIC_HOME/.config/hypr/UserScripts/WallpaperSelect.sh"
 
-assert_check "04-install-configs.sh replaces libwaybar-hyprland.so atomically (new inode) and clamps existing UserAnimations speed <= 100" \
+assert_check "04-install-configs.sh replaces .so shims atomically (new inode) and clamps existing UserAnimations speed <= 100" \
     "(export HOME='$MOCK_ATOMIC_HOME' XDG_CONFIG_HOME='$MOCK_ATOMIC_HOME/.config' XDG_DATA_HOME='$MOCK_ATOMIC_HOME/.local/share' XDG_STATE_HOME='$MOCK_ATOMIC_HOME/.local/state'; bash '$REPO_ROOT/scripts/04-install-configs.sh' >/dev/null 2>&1) && \
      [ \"\$(stat -c %i '$MOCK_ATOMIC_HOME/.local/lib/libwaybar-hyprland.so')\" != '$OLD_INODE' ] && \
      [ \"\$(cat '$MOCK_ATOMIC_HOME/.local/lib/libwaybar-hyprland.so.hardlink')\" = 'OLD_MAPPED_INODE' ] && \
+     [ \"\$(stat -c %i '$MOCK_ATOMIC_HOME/.local/lib/librofi-no-text-input.so')\" != '$OLD_ROFI_INODE' ] && \
+     [ \"\$(cat '$MOCK_ATOMIC_HOME/.local/lib/librofi-no-text-input.so.hardlink')\" = 'OLD_ROFI_INODE' ] && \
      grep -q 'animation = borderangle, 1, 100, liner, loop' '$MOCK_ATOMIC_HOME/.config/hypr/UserConfigs/UserAnimations.conf' && \
      grep -q 'stale userscript' '$MOCK_ATOMIC_HOME/.config/hypr/UserScripts/WallpaperSelect.sh'"
 
