@@ -3,6 +3,8 @@
 -- ==============================================================================
 local C = ...
 
+local rainbow_cmd = "if [ -x '" .. C.userScripts .. "/RainbowBorders.sh' ]; then bash '" .. C.userScripts .. "/RainbowBorders.sh'; elif [ ! -f '" .. C.userScripts .. "/RainbowBorders.sh.bak' ] && [ ! -f '" .. C.userScripts .. "/RainbowBorders.bak.sh' ] && [ -x '" .. C.scriptsDir .. "/RainbowBorders.sh' ]; then bash '" .. C.scriptsDir .. "/RainbowBorders.sh'; fi"
+
 hl.on("hyprland.start", function()
     for _, cmd in ipairs({
         "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE",
@@ -20,6 +22,7 @@ hl.on("hyprland.start", function()
         C.scriptsDir .. "/Hyprsunset.sh init",
         C.scriptsDir .. "/ChangeLayout.sh init",
         "([ -d /sys/class/power_supply/BAT0 ] || ls /sys/class/power_supply/BAT* >/dev/null 2>&1) && " .. C.scriptsDir .. "/power-optimizer.sh --daemon &",
+        "(sleep 0.6; " .. rainbow_cmd .. ") &",
     }) do
         hl.exec_cmd(cmd)
     end
@@ -37,7 +40,7 @@ end)
 
 hl.on("config.reloaded", function()
     hl.exec_cmd(C.scriptsDir .. "/ChangeLayout.sh init")
-    hl.exec_cmd("if [ -f '" .. C.userScripts .. "/RainbowBorders.sh' ]; then bash '" .. C.userScripts .. "/RainbowBorders.sh' & elif [ -f '" .. C.scriptsDir .. "/RainbowBorders.sh' ]; then bash '" .. C.scriptsDir .. "/RainbowBorders.sh' & fi")
+    hl.exec_cmd(rainbow_cmd .. " &")
 end)
 
 hl.on("workspace.created", function(ws)

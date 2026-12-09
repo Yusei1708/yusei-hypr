@@ -8,7 +8,7 @@ hl.config({
         gaps_in = 2, gaps_out = 4, border_size = 2,
         resize_on_border = true, allow_tearing = true, layout = "dwindle",
         col = {
-            active_border   = C.palette.color12 or C.palette.primary or "rgb(975836)",
+            active_border   = { colors = { C.palette.color15 or C.palette.primary or "rgb(B5DCE8)", C.palette.color14 or C.palette.secondary or "rgb(7BCAE2)" }, angle = 45 },
             inactive_border = C.palette.color10 or C.palette.outline or "rgb(45292A)",
         },
     },
@@ -18,7 +18,7 @@ hl.config({
         dim_inactive = true, dim_strength = 0.1, dim_special = 0.8,
         shadow = {
             enabled = true, range = 3, render_power = 1,
-            color = C.palette.color12 or "rgb(975836)",
+            color = C.palette.color14 or C.palette.color12 or "rgb(7BCAE2)",
             color_inactive = C.palette.color10 or "rgb(45292A)",
         },
         blur = {
