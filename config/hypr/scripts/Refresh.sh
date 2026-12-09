@@ -57,7 +57,7 @@ fi
 # Relaunch rainbow borders if enabled
 if [[ -x "${UserScripts}/RainbowBorders.sh" ]]; then
     "${UserScripts}/RainbowBorders.sh" &
-elif [[ -x "${SCRIPTSDIR}/RainbowBorders.sh" ]]; then
+elif [[ ! -f "${UserScripts}/RainbowBorders.sh.bak" && ! -f "${UserScripts}/RainbowBorders.bak.sh" && -x "${SCRIPTSDIR}/RainbowBorders.sh" ]]; then
     "${SCRIPTSDIR}/RainbowBorders.sh" &
 fi
 

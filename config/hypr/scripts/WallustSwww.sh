@@ -126,3 +126,12 @@ fi
 
 swaync-client -rs >/dev/null 2>&1 || true
 hyprctl reload config-only >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1 || true
+
+# Re-apply glowing/rainbow active border gradient unless explicitly disabled via .bak
+_us_rb="$HOME/.config/hypr/UserScripts/RainbowBorders.sh"
+_sc_rb="$HOME/.config/hypr/scripts/RainbowBorders.sh"
+if [[ -x "$_us_rb" ]]; then
+  "$_us_rb" >/dev/null 2>&1 &
+elif [[ ! -f "${_us_rb}.bak" && ! -f "$HOME/.config/hypr/UserScripts/RainbowBorders.bak.sh" && -x "$_sc_rb" ]]; then
+  "$_sc_rb" >/dev/null 2>&1 &
+fi

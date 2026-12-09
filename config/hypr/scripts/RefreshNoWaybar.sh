@@ -40,10 +40,10 @@ fi
 # Reload swaync config
 swaync-client --reload-config >/dev/null 2>&1 || true
 
-# Relaunching rainbow borders if the script exists
+# Relaunching rainbow borders if enabled
 if file_exists "${UserScripts}/RainbowBorders.sh"; then
     "${UserScripts}/RainbowBorders.sh" &
-elif file_exists "${SCRIPTSDIR}/RainbowBorders.sh"; then
+elif [[ ! -f "${UserScripts}/RainbowBorders.sh.bak" && ! -f "${UserScripts}/RainbowBorders.bak.sh" ]] && file_exists "${SCRIPTSDIR}/RainbowBorders.sh"; then
     "${SCRIPTSDIR}/RainbowBorders.sh" &
 fi
 
