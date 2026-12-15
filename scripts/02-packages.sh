@@ -139,7 +139,7 @@ YUSEI_BASE_PACKAGES=(
 
     # Fonts & Icons & Cursors (Aesthetics Parity)
     ttf-jetbrains-mono-nerd
-    ttf-font-awesome
+    otf-font-awesome
     noto-fonts-emoji
     bibata-cursor-theme
     papirus-icon-theme

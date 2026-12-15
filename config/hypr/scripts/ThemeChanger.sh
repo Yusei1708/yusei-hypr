@@ -20,6 +20,11 @@ require rofi
 # notify-send is optional
 have_notify() { command -v notify-send >/dev/null 2>&1; }
 
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "theme-changer"
+
 # Prompt for theme; guard -e on cancel
 set +e
 choice="$(wallust theme list \

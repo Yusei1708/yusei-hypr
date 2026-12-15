@@ -88,6 +88,11 @@ if [ -n "$current_active_theme_name" ]; then
   done
 fi
 
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "kitty-theme"
+
 while true; do
   sleep 0.1
   theme_to_preview_now="${available_theme_names[$current_selection_index]}"
@@ -133,6 +138,10 @@ while true; do
     break
   elif [ $rofi_exit_code -eq 10 ]; then # This is the exit code for -kb-custom-1
     notify_user "$iDIR/ja.png" "Kitty Theme Applied" "$theme_to_preview_now"
+    break
+  elif [ $rofi_exit_code -eq 143 ] || [ $rofi_exit_code -eq 137 ]; then # Killed / toggled off externally
+    echo "$original_kitty_config_content_backup" >"$kitty_config"
+    for pid_kitty in $(pidof kitty); do if [ -n "$pid_kitty" ]; then kill -SIGUSR1 "$pid_kitty"; fi; done
     break
   else
     notify_user "$iDIR/error.png" "Rofi Error" "Unexpected Rofi exit ($rofi_exit_code). Reverting."

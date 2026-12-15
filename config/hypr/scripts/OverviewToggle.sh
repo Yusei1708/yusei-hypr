@@ -21,7 +21,7 @@ fi
 
 # 3) Fallback to AGS if available
 if command -v ags >/dev/null 2>&1; then
-    pkill rofi 2>/dev/null || true
+    pkill -x rofi 2>/dev/null || true
     if ags -t 'overview' >/dev/null 2>&1; then
         exit 0
     fi

@@ -55,10 +55,9 @@ main() {
     apply_style "$choice"
 }
 
-# Kill Rofi if already running before execution
-if pgrep -x "rofi" >/dev/null; then
-    pkill rofi
-    #exit 0
-fi
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "waybar-style"
 
 main

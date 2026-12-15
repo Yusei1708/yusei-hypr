@@ -10,7 +10,7 @@ C.userScripts = C.home .. "/.config/hypr/UserScripts"
 
 C.terminal    = "kitty"
 C.fileManager = "thunar"
-C.rofiMenu    = "pkill -x rofi || rofi -show drun -modi drun,filebrowser,run,window"
+C.rofiMenu    = C.scriptsDir .. "/RofiToggle.sh drun -show drun -modi drun,filebrowser,run,window"
 
 function C.trim(s)
     return s:match("^%s*(.-)%s*$")

@@ -236,7 +236,7 @@ else
 fi
 
 FONT_STATUS="OK"
-if ! pacman -Qi ttf-jetbrains-mono-nerd &>/dev/null || ! pacman -Qi ttf-font-awesome &>/dev/null || ! pacman -Qi noto-fonts-emoji &>/dev/null; then
+if ! pacman -Qi ttf-jetbrains-mono-nerd &>/dev/null || (! pacman -Qi otf-font-awesome &>/dev/null && ! pacman -Qi ttf-font-awesome &>/dev/null) || ! pacman -Qi noto-fonts-emoji &>/dev/null; then
     FONT_STATUS="WARN"
 fi
 report_item "Giao Diện & Font" "Nerd Font & Emoji" "$FONT_STATUS" "Kiểm tra JetBrains Mono, FontAwesome, Noto Emoji"

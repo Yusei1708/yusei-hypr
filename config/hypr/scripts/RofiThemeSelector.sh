@@ -102,6 +102,11 @@ if [ -n "$current_active_theme_path" ]; then
   done
 fi
 
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "rofi-theme"
+
 # Main preview loop
 while true; do
   sleep 0.1
@@ -148,6 +153,9 @@ while true; do
     break
   elif [ $rofi_exit_code -eq 10 ]; then # Custom bind 1 (Ctrl+S)
     notify_user "$IDIR/ja.png" "Rofi Theme Applied" "$(basename "$theme_to_preview_now" .rasi)"
+    break
+  elif [ $rofi_exit_code -eq 143 ] || [ $rofi_exit_code -eq 137 ]; then # Killed / toggled off externally
+    echo "$original_rofi_config_content_backup" >"$ROFI_CONFIG_FILE"
     break
   else # Error or unexpected exit code
     notify_user "$IDIR/error.png" "Rofi Error" "Unexpected Rofi exit ($rofi_exit_code). Reverting."

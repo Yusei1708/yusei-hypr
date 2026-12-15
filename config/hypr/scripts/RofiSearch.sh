@@ -29,10 +29,10 @@ fi
 rofi_theme="$HOME/.config/rofi/config-search.rasi"
 msg='‼️ **note** ‼️ search via default web browser'
 
-# Kill Rofi if already running before execution
-if pgrep -x "rofi" >/dev/null; then
-    pkill rofi
-fi
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "search"
 
 # Open Rofi and pass the selected query to xdg-open for the configured search engine
 query=$(printf '' | rofi -dmenu -config "$rofi_theme" -mesg "$msg")

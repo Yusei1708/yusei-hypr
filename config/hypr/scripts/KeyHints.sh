@@ -5,8 +5,8 @@
 BACKEND=wayland
 
 # Check if rofi or yad is running and kill them if they are
-if pidof rofi > /dev/null; then
-  pkill rofi
+if pgrep -x rofi > /dev/null; then
+  pkill -x rofi
 fi
 
 if pidof yad > /dev/null; then

@@ -121,6 +121,11 @@ manage_music() {
   esac
 }
 
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "rofi-beats"
+
 # Main menu
 user_choice=$(printf "%s\n" \
   "Play from Online Stations" \

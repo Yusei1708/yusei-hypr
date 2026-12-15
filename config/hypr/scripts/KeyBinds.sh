@@ -5,10 +5,10 @@
 # kill yad to not interfere with this binds
 pkill yad || true
 
-# check if rofi is already running
-if pidof rofi > /dev/null; then
-  pkill rofi
-fi
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "keybinds"
 
 # define the config files
 rofi_theme="$HOME/.config/rofi/config-keybinds.rasi"

@@ -5,10 +5,10 @@
 rofi_theme="$HOME/.config/rofi/config-emoji.rasi"
 msg='** note ** 👀 Click or Return to choose || Ctrl V to Paste'
 
-# Check if rofi is already running
-if pidof rofi > /dev/null; then
-  pkill rofi
-fi
+# Toggle or replace active Rofi instance cleanly
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+rofi_toggle_or_replace "emoji"
 
 sed -e '1,/^# # DATA # #$/d' -e '/^DATA_BLOCK$/d' "$0" | \
 rofi -i -dmenu -mesg "$msg" -config "$rofi_theme" | \

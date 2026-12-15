@@ -15,7 +15,7 @@ UserScripts=$HOME/.config/hypr/UserScripts
 _ps=(rofi ags cava)
 for _prs in "${_ps[@]}"; do
     if pidof "${_prs}" >/dev/null 2>&1; then
-        pkill "${_prs}" 2>/dev/null || true
+        pkill -x "${_prs}" 2>/dev/null || true
     fi
 done
 pkill -f "WaybarCava.sh" 2>/dev/null || true
