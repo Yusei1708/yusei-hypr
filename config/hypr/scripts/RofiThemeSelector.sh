@@ -55,7 +55,7 @@ apply_rofi_theme_to_config() {
   if [ "$total_lines" -gt "$max_lines" ]; then
     local excess=$((total_lines - max_lines))
     for ((i = 1; i <= excess; i++)); do
-      sed -i '0,/^\s*\/\/\s*@theme/s///' "$ROFI_CONFIG_FILE"
+      sed -i '0,/^\s*\/\/\s*@theme/{/^\s*\/\/\s*@theme/{d; q;}}' "$ROFI_CONFIG_FILE"
     done
   fi
 
@@ -131,7 +131,7 @@ while true; do
     rofi -dmenu -i \
       -format 'i' \
       -p "Rofi Theme" \
-      -mesg "‼️ **note** ‼️ Enter: Preview || Ctrl+S: Apply &amp; Exit || Esc: Cancel" \
+      -mesg "‼️ **note** ‼️ Enter: Preview || Ctrl+S: Apply & Exit || Esc: Cancel" \
       -config "$ROFI_THEME_FOR_THIS_SCRIPT" \
       -selected-row "$current_selection_index" \
       -kb-custom-1 "Control+s")
@@ -152,6 +152,10 @@ while true; do
     echo "$original_rofi_config_content_backup" >"$ROFI_CONFIG_FILE"
     break
   elif [ $rofi_exit_code -eq 10 ]; then # Custom bind 1 (Ctrl+S)
+    if [[ "$chosen_index_from_rofi" =~ ^[0-9]+$ ]] && [ "$chosen_index_from_rofi" -lt "${#available_theme_names[@]}" ] && [ "$chosen_index_from_rofi" -ne "$current_selection_index" ]; then
+      theme_to_preview_now="${available_theme_names[$chosen_index_from_rofi]}"
+      apply_rofi_theme_to_config "$theme_to_preview_now" || true
+    fi
     notify_user "$IDIR/ja.png" "Rofi Theme Applied" "$(basename "$theme_to_preview_now" .rasi)"
     break
   elif [ $rofi_exit_code -eq 143 ] || [ $rofi_exit_code -eq 137 ]; then # Killed / toggled off externally

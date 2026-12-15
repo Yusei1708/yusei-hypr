@@ -35,7 +35,8 @@ then
     echo "Did not find 'notify-send', notifications won't work."
 fi
 
-TMP_CONFIG_FILE=$(${MKTEMP}).rasi
+TMP_CONFIG_FILE=$(${MKTEMP} --suffix=.rasi)
+trap 'rm -f -- "${TMP_CONFIG_FILE:-}"' EXIT
 #rofi_theme_dir="${HOME}/.local/share/rofi/themes"
 rofi_config_file="${XDG_CONFIG_HOME:-${HOME}/.config}/rofi/config.rasi"
 
@@ -164,20 +165,20 @@ select_theme()
 Current theme: <b>${CUR}</b>
 <span weight=\"bold\" size=\"xx-small\">When setting a new theme this will override previous theme settings.
 Please update your config file if you have local modifications.</span>"""
-        THEME_FLAG=
+        local -a THEME_ARGS=()
         if [ -n "${SELECTED}" ]
         then
-            THEME_FLAG="-theme ${themes[${SELECTED}]}"
+            THEME_ARGS=(-theme "${themes[${SELECTED}]}")
         fi
-        RES=$( create_theme_list | ${ROFI} ${THEME_FLAG} ${MORE_FLAGS[@]} -cycle -selected-row "${SELECTED}" -mesg "${MESG}")
+        RES=$( create_theme_list | ${ROFI} "${THEME_ARGS[@]}" "${MORE_FLAGS[@]}" -cycle -selected-row "${SELECTED}" -mesg "${MESG}")
         RTR=$?
         if [ "${RTR}" = 10 ]
         then
+            if [ -z "${SELECTED}" ] && [[ "${RES}" =~ ^[0-9]+$ ]] && [ "${RES}" -lt "${#themes[@]}" ]; then
+                SELECTED=${RES}
+            fi
             return 0;
-        elif [ "${RTR}" = 1 ]
-        then
-            return 1;
-        elif [ "${RTR}" = 65 ]
+        elif [ "${RTR}" = 1 ] || [ "${RTR}" = 65 ] || [ "${RTR}" = 143 ] || [ "${RTR}" = 137 ] || [ "${RTR}" -ne 0 ]
         then
             return 1;
         fi

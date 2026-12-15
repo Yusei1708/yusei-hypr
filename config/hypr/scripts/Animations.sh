@@ -2,11 +2,6 @@
 # /* ---- 💫 https://github.com/JaKooLit 💫 ---- */  ##
 # For applying Animations from different users
 
-# Toggle or replace active Rofi instance cleanly
-# shellcheck source=/dev/null
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
-rofi_toggle_or_replace "animations"
-
 # Variables
 iDIR="$HOME/.config/swaync/icons"
 SCRIPTSDIR="$HOME/.config/hypr/scripts"
@@ -99,28 +94,34 @@ sanitize_user_animations() {
 if [[ "${1:-}" == "--apply" && -n "${2:-}" ]]; then
     chosen_file="${2%.conf}"
 else
+    # Toggle or replace active Rofi instance cleanly
+    # shellcheck source=/dev/null
+    source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+    rofi_toggle_or_replace "animations"
     # Rofi Menu
     chosen_file=$(echo "$animations_list" | rofi -i -dmenu -config "$rofi_theme" -mesg "$msg")
 fi
 
 # Check if a file was selected
-if [[ -n "$chosen_file" ]]; then
-    full_path="$animations_dir/$chosen_file.conf"
-    if [[ ! -f "$full_path" ]]; then
-        exit 1
-    fi
-    mkdir -p "$UserConfigs"
-    sanitize_user_animations "$full_path" "$UserConfigs/UserAnimations.conf"
-    cat > "$HOME/.config/hypr/animations.conf" <<EOF
+if [[ -z "$chosen_file" ]]; then
+    exit 0
+fi
+
+full_path="$animations_dir/$chosen_file.conf"
+if [[ ! -f "$full_path" ]]; then
+    exit 1
+fi
+mkdir -p "$UserConfigs"
+sanitize_user_animations "$full_path" "$UserConfigs/UserAnimations.conf"
+cat > "$HOME/.config/hypr/animations.conf" <<EOF
 source = ./animations/$chosen_file.conf
 
 animations {
     animation = fadeDpms, 0
 }
 EOF
-    hyprctl reload config-only >/dev/null 2>&1 || true
-    notify-send -u low -i "$iDIR/ja.png" "$chosen_file" "Hyprland Animation Loaded"
-fi
+hyprctl reload config-only >/dev/null 2>&1 || true
+notify-send -u low -i "$iDIR/ja.png" "$chosen_file" "Hyprland Animation Loaded"
 
 sleep 0.5
 if [[ -x "$SCRIPTSDIR/RefreshNoWaybar.sh" ]]; then

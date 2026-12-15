@@ -22,4 +22,4 @@ entry {
   placeholder: " 🧮 Calculate";
 }
 
-listview {enable: false;}
+listview { enabled: false; }

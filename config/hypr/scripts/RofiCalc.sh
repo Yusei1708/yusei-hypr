@@ -24,7 +24,7 @@ while true; do
     fi
 
     if [ -n "$result" ]; then
-        calc_result=$(qalc -t "$result")
+        calc_result=$(qalc -t -- "$result")
         echo "$calc_result" | wl-copy
     fi
     sleep 0.1

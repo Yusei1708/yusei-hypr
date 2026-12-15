@@ -25,7 +25,7 @@ stop_music() {
   if [ -n "$mpv_pids" ]; then
     mpvpaper_pid=$(ps aux | grep -- 'unique-wallpaper-process' | grep -v 'grep' | awk '{print $2}')
     for pid in $mpv_pids; do
-      if ! echo "$mpvpaper_pid" | grep -q "$pid"; then
+      if ! echo "$mpvpaper_pid" | grep -qx "$pid"; then
         kill -9 $pid || true
       fi
     done
@@ -75,7 +75,7 @@ play_online_music() {
   choice=$(awk -F'|' '{print $1}' "$music_list" | sort | rofi -i -dmenu -config "$rofi_theme" \
     -theme-str 'entry { placeholder: "🌐 Choose Online Station"; }')
   [[ -z "$choice" ]] && exit 1
-  link=$(awk -F'|' -v name="$choice" '$1 == name {print $2; exit}' "$music_list")
+  link=$(CHOICE="$choice" awk -F'|' 'BEGIN{name=ENVIRON["CHOICE"]} $1 == name {print $2; exit}' "$music_list")
   [[ -z "$link" ]] && {
     notify-send -u low -i "$iDIR/music.png" "URL not found for" "$choice"
     exit 1
@@ -93,10 +93,10 @@ manage_music() {
 
   case "$sub_choice" in
   "Add Music")
-    name=$(rofi -dmenu -lines 0 -config "$rofi_theme_menu" \
+    name=$(printf '' | rofi -dmenu -l 0 -config "$rofi_theme_menu" \
       -theme-str 'entry { placeholder: "🎼 Enter Music Title"; }')
     [[ -z "$name" ]] && return
-    url=$(rofi -dmenu -lines 0 -config "$rofi_theme_menu" \
+    url=$(printf '' | rofi -dmenu -l 0 -config "$rofi_theme_menu" \
       -theme-str 'entry { placeholder: "🔗 Enter Music URL"; }')
     [[ -z "$url" ]] && return
     echo "$name|$url" >>"$music_list"

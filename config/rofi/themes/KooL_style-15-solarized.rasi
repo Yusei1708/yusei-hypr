@@ -4,7 +4,7 @@
 
 
 configuration {
-    modi:                "drun,run,filebrowser";
+    modi:                "drun,run,filebrowser,window";
     show-icons:          true;
     display-drun:        "  ";
     display-run:         "  ";
@@ -84,6 +84,7 @@ listview {
 
 element {
     background-color: @base02;
+    text-color:       @base0;
     orientation:      vertical;
     border-radius:    6px;
     padding:          15px 10px;
@@ -95,7 +96,7 @@ element-icon {
 }
 
 element-text {
-	text-color:       @base00;
+    text-color:       inherit;
     horizontal-align: 0.5;
     vertical-align:   0.5;
 }
@@ -105,6 +106,7 @@ element selected {
     border-radius:    16px;
     border-color:     @red;
     background-color: @base03;
+    text-color:       @base3;
 }
 
 /* ---- Scrollbar ---- */

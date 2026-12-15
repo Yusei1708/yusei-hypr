@@ -3,6 +3,11 @@
 /* Credit to DaveDavenport & Rasmus Steinke */
 
 /* global settings and color variables */
+configuration {
+    modi:        "drun,run,filebrowser,window";
+    show-icons:  true;
+}
+
 * {
     blue:        #A7c6E2;
     blue-trans:  #A7c6e2aa;
@@ -17,11 +22,10 @@
     dark-grey:   #002B36;
     urgent:      #D75F00;
     active:      #005F87;
-    transparent: #000000aa;
+    bg-alpha:    #000000aa;
     spacing: 0em;
     padding: 0px;
     background-color: white;
-    line-style: "none";
 }
 
 prompt-box {
@@ -38,11 +42,11 @@ window {
     border-radius     : 12px;
     border-color      : black;
     background-color  : transparent;
-    color             : @grey;
+    text-color        : @grey;
 }
 mainbox {
     background-color  : @blue-trans;
-    color             : @grey;
+    text-color        : @grey;
     spacing           : 0%;
 }
 
@@ -55,10 +59,9 @@ listview {
     background-color  : @orange;
     // Enable scrollbar
     scrollbar         : false;
-    scrollbar-width   : 5px;
     fixed-height      : true;
     reverse           : false;
-    color             : #000000;
+    text-color        : #000000;
     spacing           : 0.3em;
 }
 /* ---- Scrollbar ---- */
@@ -75,79 +78,78 @@ element {
     padding: 5px;
     margin: 0px;
     spacing: 0.5em;
-    color: @black;
+    text-color: @black;
     background-color: @blue;
     children: [ element-icon, element-text ];
 }
 
 element normal.normal {
-    color: @black;
+    text-color: @black;
     background-color: @orange;
 }
 element normal.urgent {
-    color: @urgent;
+    text-color: @urgent;
     background-color: @light-grey;
 }
 element normal.active {
-    color: @active;
+    text-color: @active;
     background-color: @light-grey;
 }
 
 element-text selected,
 element selected.normal {
     border-radius: 10px;
-    color: @black;
+    text-color: @black;
     background-color: @dark-orange;
 }
 element selected.urgent {
-    color: @light-grey;
+    text-color: @light-grey;
     background-color: @urgent;
 }
 element selected.active {
-    color: @light-grey;
+    text-color: @light-grey;
     background-color: @active;
 }
 element alternate.normal {
-    color: @black;
+    text-color: @black;
     background-color: @orange;
 }
 element alternate.urgent {
-    color: @urgent;
+    text-color: @urgent;
     background-color: @medium-grey;
 }
 element alternate.active {
-    color: @active;
+    text-color: @active;
     background-color: @medium-grey;
 }
 
 inputbar {
     spacing           : 5px;
-    background-color  : #88003300;
     border            : 0px 0px 2px 0px;
     border-radius     : 0px;
     padding           : 5px 10px 5px 35px;
     background-color  : #00330088;
-    color             : @black;
-    end               : false;
+    text-color        : @black;
+    expand            : false;
 }
 
 separator {
     background-color  : @blue;
-    color             : #00000000;
+    text-color        : #00000000;
 }
-prompt normal.normal {
+prompt {
     background-color  : #00000000;
-    color             : #ffffff;
+    text-color        : #ffffff;
     padding           : 0px;
 }
-entry normal.normal {
+entry {
     background-color  : #00000000;
-    color             : #ffffff;
+    text-color        : #ffffff;
     padding           : 0px;
 }
-case-indicator normal.normal {
+case-indicator {
     background-color  : #00000000;
-    color             : #ffffff;
+    text-color        : #ffffff;
     padding           : 0px;
 }
 
@@ -172,5 +174,4 @@ prompt-colon {
 element-text, element-icon {
   background-color  : inherit;
   text-color        : inherit;
-  foreground-color  : inherit;
 }

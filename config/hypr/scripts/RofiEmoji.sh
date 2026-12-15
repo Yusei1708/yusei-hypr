@@ -10,12 +10,15 @@ msg='** note ** 👀 Click or Return to choose || Ctrl V to Paste'
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rofi-lib.sh" 2>/dev/null || source "$HOME/.config/hypr/scripts/rofi-lib.sh"
 rofi_toggle_or_replace "emoji"
 
-sed -e '1,/^# # DATA # #$/d' -e '/^DATA_BLOCK$/d' "$0" | \
+chosen="$(sed -e '1,/^# # DATA # #$/d' -e '/^DATA_BLOCK$/d' "$0" | \
 rofi -i -dmenu -mesg "$msg" -config "$rofi_theme" | \
 awk '{print $1}' | \
 head -n 1 | \
-tr -d '\n' | \
-wl-copy
+tr -d '\n')"
+
+if [[ -n "$chosen" ]]; then
+  printf '%s' "$chosen" | wl-copy
+fi
 
 exit 0
 

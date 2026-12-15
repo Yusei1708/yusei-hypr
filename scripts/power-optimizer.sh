@@ -734,7 +734,9 @@ set_display_refresh_rate() {
         fi
     else
         if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-${WAYLAND_DISPLAY:-}}" ]]; then
-            if ! hyprctl eval "hl.monitor({ output = '${MONITOR_NAME}', mode = '${MONITOR_WIDTH}x${MONITOR_HEIGHT}@${target_hz}', position = '${MONITOR_X}x${MONITOR_Y}', scale = '${MONITOR_SCALE}' })" >/dev/null 2>&1; then
+            local eval_out=""
+            eval_out="$(hyprctl eval "hl.monitor({ output = '${MONITOR_NAME}', mode = '${MONITOR_WIDTH}x${MONITOR_HEIGHT}@${target_hz}', position = '${MONITOR_X}x${MONITOR_Y}', scale = '${MONITOR_SCALE}' })" 2>&1 || true)"
+            if [[ "$eval_out" != ok* ]]; then
                 hyprctl keyword monitor "$mon_rule" >/dev/null 2>&1 || true
             fi
         fi
@@ -1010,6 +1012,11 @@ action_menu() {
 
         local options="  Tiết Kiệm Pin (Eco • 60Hz)\n  Cân Bằng (Balanced • Dynamic Hz)\n  Hiệu Năng Cao (Turbo • ${MAX_HZ}Hz)\n🔄  Chuyển đổi tần số quét (${CURRENT_HZ}Hz ➜ ${next_toggle_hz}Hz)\n⚡  Tự động hạ 60Hz khi dùng pin [${auto_label}]\n⚙️  Mở Bảng điều khiển yusei_settings\n📊  Thông báo trạng thái nguồn & pin"
 
+        if [[ -f "$HOME/.config/hypr/scripts/rofi-lib.sh" ]]; then
+            # shellcheck source=/dev/null
+            source "$HOME/.config/hypr/scripts/rofi-lib.sh"
+            rofi_toggle_or_replace "power-menu"
+        fi
         local chosen
         chosen="$(echo -e "$options" | rofi -dmenu -i -p "⚡ Nguồn điện & Pin" 2>/dev/null || true)"
         case "$chosen" in

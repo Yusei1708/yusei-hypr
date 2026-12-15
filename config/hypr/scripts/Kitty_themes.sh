@@ -68,6 +68,23 @@ if [ ! -f "$rofi_theme_for_this_script" ]; then
 fi
 
 original_kitty_config_content_backup=$(cat "$kitty_config")
+original_current_theme_file="$HOME/.config/kitty/current-theme.conf"
+had_original_current_theme=0
+original_current_theme_backup=""
+if [ -f "$original_current_theme_file" ]; then
+  had_original_current_theme=1
+  original_current_theme_backup=$(cat "$original_current_theme_file")
+fi
+
+restore_original_kitty_theme() {
+  echo "$original_kitty_config_content_backup" >"$kitty_config"
+  if [ "$had_original_current_theme" -eq 1 ]; then
+    printf '%s' "$original_current_theme_backup" >"$original_current_theme_file"
+  else
+    rm -f "$original_current_theme_file"
+  fi
+  for pid_kitty in $(pidof kitty); do if [ -n "$pid_kitty" ]; then kill -SIGUSR1 "$pid_kitty"; fi; done
+}
 
 mapfile -t available_theme_names < <(find "$kitty_themes_DiR" -maxdepth 1 -name "*.conf" -type f -printf "%f\n" | sed 's/\.conf$//' | sort)
 
@@ -133,20 +150,21 @@ while true; do
     fi
   elif [ $rofi_exit_code -eq 1 ]; then
     notify_user "$iDIR/note.png" "Kitty Theme" "Selection cancelled. Reverting to original theme."
-    echo "$original_kitty_config_content_backup" >"$kitty_config"
-    for pid_kitty in $(pidof kitty); do if [ -n "$pid_kitty" ]; then kill -SIGUSR1 "$pid_kitty"; fi; done
+    restore_original_kitty_theme
     break
   elif [ $rofi_exit_code -eq 10 ]; then # This is the exit code for -kb-custom-1
+    if [[ "$chosen_index_from_rofi" =~ ^[0-9]+$ ]] && [ "$chosen_index_from_rofi" -lt "${#available_theme_names[@]}" ] && [ "$chosen_index_from_rofi" -ne "$current_selection_index" ]; then
+      theme_to_preview_now="${available_theme_names[$chosen_index_from_rofi]}"
+      apply_kitty_theme_to_config "$theme_to_preview_now" || true
+    fi
     notify_user "$iDIR/ja.png" "Kitty Theme Applied" "$theme_to_preview_now"
     break
   elif [ $rofi_exit_code -eq 143 ] || [ $rofi_exit_code -eq 137 ]; then # Killed / toggled off externally
-    echo "$original_kitty_config_content_backup" >"$kitty_config"
-    for pid_kitty in $(pidof kitty); do if [ -n "$pid_kitty" ]; then kill -SIGUSR1 "$pid_kitty"; fi; done
+    restore_original_kitty_theme
     break
   else
     notify_user "$iDIR/error.png" "Rofi Error" "Unexpected Rofi exit ($rofi_exit_code). Reverting."
-    echo "$original_kitty_config_content_backup" >"$kitty_config"
-    for pid_kitty in $(pidof kitty); do if [ -n "$pid_kitty" ]; then kill -SIGUSR1 "$pid_kitty"; fi; done
+    restore_original_kitty_theme
     break
   fi
   sleep 0.1

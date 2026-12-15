@@ -7,10 +7,12 @@ BACKEND=wayland
 # Check if rofi or yad is running and kill them if they are
 if pgrep -x rofi > /dev/null; then
   pkill -x rofi
+  rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/yusei-rofi.mode" 2>/dev/null || true
 fi
 
-if pidof yad > /dev/null; then
-  pkill yad
+if pgrep -x yad > /dev/null; then
+  pkill -x yad
+  exit 0
 fi
 
 # Launch yad with calculated width and height
@@ -70,4 +72,4 @@ GDK_BACKEND=$BACKEND yad \
 " ALT E" "Rofi Emoticons" "Emoticon" \
 " H" "Launch this Quick Cheat Sheet" "" \
 "" "" "" \
-"More tips:" "https://github.com/JaKooLit/Hyprland-Dots/wiki" ""\
+"More tips:" "https://github.com/JaKooLit/Hyprland-Dots/wiki" ""

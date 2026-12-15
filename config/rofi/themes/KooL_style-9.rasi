@@ -88,7 +88,6 @@ inputbar {
     border-color:                   @BDR;
     margin:                         0px 0px 0px 0px;
     padding:                        0px;
-    position:                       center;
 }
 
 case-indicator {
@@ -181,7 +180,7 @@ element selected.urgent {
 
 element selected.active {
     background-color:               @BGA;
-    color:                          @FG;
+    text-color:                     @FG;
 }
 
 /*****----- Message -----*****/

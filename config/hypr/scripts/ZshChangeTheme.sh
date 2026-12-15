@@ -18,7 +18,10 @@ themes_dir="$HOME/.oh-my-zsh/themes"
 file_extension=".zsh-theme"
 
 
-themes_array=($(find -L "$themes_dir" -type f -name "*$file_extension" -exec basename {} \; | sed -e "s/$file_extension//"))
+themes_array=()
+if [ -d "$themes_dir" ]; then
+    mapfile -t themes_array < <(find -L "$themes_dir" -type f -name "*$file_extension" -printf "%f\n" | sed -e "s/${file_extension}$//" | sort)
+fi
 
 # Add "Random" option to the beginning of the array
 themes_array=("Random" "${themes_array[@]}")
@@ -43,6 +46,10 @@ main() {
     var_name="ZSH_THEME"
 
     if [[ "$choice" == "Random" ]]; then
+        if [ "${#themes_array[@]}" -le 1 ]; then
+            notify-send -i "$iDIR/error.png" "OMZ themes" "No themes found in $themes_dir"
+            exit 0
+        fi
         # Pick a random theme from the original themes_array (excluding "Random")
         random_theme=${themes_array[$((RANDOM % (${#themes_array[@]} - 1) + 1))]}
         theme_to_set="$random_theme"

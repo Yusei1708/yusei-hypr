@@ -5,7 +5,7 @@
 
 /*****----- Configuration -----*****/
 configuration {
-	modi:                       "drun";
+	modi:                       "drun,run,filebrowser,window";
     show-icons:                 true;
     display-drun:               "Applications";
 	drun-display-format:        "{name}";
