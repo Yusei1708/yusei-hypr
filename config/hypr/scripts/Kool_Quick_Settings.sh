@@ -59,8 +59,8 @@ toggle_rainbow_borders() {
         # Currently enabled -> disable to canonical .sh.bak
         if mv "$rainbow_script" "$disabled_sh_bak"; then
             status="disabled"
-            if command -v hyprctl &>/dev/null; then
-                hyprctl reload >/dev/null 2>&1 || true
+            if [[ ! -x "$refresh_script" ]] && command -v hyprctl &>/dev/null; then
+                hyprctl reload config-only >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1 || true
             fi
         fi
     elif [[ -f "$disabled_sh_bak" ]]; then
@@ -129,9 +129,6 @@ rainbow_borders_menu() {
                 mv "$rainbow_script" "$disabled_sh_bak"
             fi
             current="disabled"
-            if command -v hyprctl &>/dev/null; then
-                hyprctl reload >/dev/null 2>&1 || true
-            fi
             ;;
         "Wallust Color"|"Original Rainbow"|"Gradient Flow")
             local mode=""
@@ -174,7 +171,7 @@ rainbow_borders_menu() {
         if [[ -x "$refresh_script" ]]; then
             "$refresh_script" >/dev/null 2>&1 &
         else
-            hyprctl reload >/dev/null 2>&1 || true
+            hyprctl reload config-only >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1 || true
         fi
         show_info "Rainbow Borders disabled."
     else
@@ -184,8 +181,9 @@ rainbow_borders_menu() {
             "$rainbow_script" >/dev/null 2>&1 &
         fi
         case "$current" in
-            wallust) current_display="Wallust" ;;
+            wallust|wallust_random) current_display="Wallust" ;;
             rainbow) current_display="Rainbow" ;;
+            gradient_flow) current_display="Gradient Flow" ;;
             *) current_display="$current" ;;
         esac
         show_info "Rainbow Borders: $current_display enabled."
@@ -244,10 +242,10 @@ main() {
         "Edit User Decorations") file="$HOME/.config/hypr/userprefs.lua" ;;
         "Edit User Animations") file="$HOME/.config/hypr/userprefs.lua" ;;
         "Edit User Laptop Settings") file="$HOME/.config/hypr/userprefs.lua" ;;
-        "Edit System Default Keybinds") file="$HOME/.config/hypr/hyprland.lua"; show_info "Opening hyprland.lua (Section 7: Keybindings)" ;;
-        "Edit System Default Startup Apps") file="$HOME/.config/hypr/hyprland.lua"; show_info "Opening hyprland.lua (Section 4: Autostart)" ;;
-        "Edit System Default Window Rules") file="$HOME/.config/hypr/hyprland.lua"; show_info "Opening hyprland.lua (Section 8: Window Rules)" ;;
-        "Edit System Default Settings") file="$HOME/.config/hypr/hyprland.lua"; show_info "Opening hyprland.lua (Section 5: General & Core Settings)" ;;
+        "Edit System Default Keybinds") file="$HOME/.config/hypr/lua/keybinds.lua"; show_info "Opening lua/keybinds.lua" ;;
+        "Edit System Default Startup Apps") file="$HOME/.config/hypr/lua/autostart.lua"; show_info "Opening lua/autostart.lua" ;;
+        "Edit System Default Window Rules") file="$HOME/.config/hypr/lua/rules.lua"; show_info "Opening lua/rules.lua" ;;
+        "Edit System Default Settings") file="$HOME/.config/hypr/lua/decorations.lua"; show_info "Opening lua/decorations.lua" ;;
         "Yusei Desktop Settings (GUI / Web)") yusei-settings >/dev/null 2>&1 & ;;
         "Set SDDM Wallpaper") $scriptsDir/sddm_wallpaper.sh --normal ;;
         "Choose Kitty Terminal Theme") $scriptsDir/Kitty_themes.sh ;;

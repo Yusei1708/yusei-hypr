@@ -21,7 +21,8 @@ else
 fi
 
 for address in "${addresses[@]}"; do
-    if ! hyprctl dispatch "hl.dsp.window.float({ window = 'address:$address', action = '$action' })" >/dev/null 2>&1; then
+    out="$(hyprctl dispatch "hl.dsp.window.float({ window = 'address:$address', action = '$action' })" 2>&1 || true)"
+    if [[ "$out" != ok* ]]; then
         hyprctl dispatch togglefloating "address:$address" >/dev/null 2>&1 || true
     fi
 done

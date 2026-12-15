@@ -9,9 +9,9 @@
     "borderPrimary": "#DEEBE6",
     "shadowColor": "#000000",
     "accentPrimary": "#DEEBE6",
-    "accentSecondary": "##DEEBE6",
+    "accentSecondary": "#DEEBE6",
     "selectionBackground": "#DEEBE6",
     "accentPrimaryText": "#FFFFFF",
     "selectionText": "#F2DCF3",
-    "borderSecondary": "##9A7731"
+    "borderSecondary": "#9A7731"
 }

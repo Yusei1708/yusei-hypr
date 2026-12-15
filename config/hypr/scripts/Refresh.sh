@@ -21,7 +21,7 @@ done
 pkill -f "WaybarCava.sh" 2>/dev/null || true
 
 # Restart quickshell overview cleanly
-pkill qs 2>/dev/null || true
+pkill -x qs 2>/dev/null || true
 if command -v qs >/dev/null 2>&1; then
     qs -c overview >/dev/null 2>&1 &
 fi
@@ -54,11 +54,13 @@ else
     fi
 fi
 
-# Relaunch rainbow borders if enabled
-if [[ -x "${UserScripts}/RainbowBorders.sh" ]]; then
-    "${UserScripts}/RainbowBorders.sh" &
-elif [[ ! -f "${UserScripts}/RainbowBorders.sh.bak" && ! -f "${UserScripts}/RainbowBorders.bak.sh" && -x "${SCRIPTSDIR}/RainbowBorders.sh" ]]; then
-    "${SCRIPTSDIR}/RainbowBorders.sh" &
+# Relaunch rainbow borders only on legacy non-Lua configs (Lua config.reloaded triggers it automatically)
+if [[ ! -f "$HOME/.config/hypr/hyprland.lua" ]]; then
+    if [[ -x "${UserScripts}/RainbowBorders.sh" ]]; then
+        "${UserScripts}/RainbowBorders.sh" &
+    elif [[ ! -f "${UserScripts}/RainbowBorders.sh.bak" && ! -f "${UserScripts}/RainbowBorders.bak.sh" && -x "${SCRIPTSDIR}/RainbowBorders.sh" ]]; then
+        "${SCRIPTSDIR}/RainbowBorders.sh" &
+    fi
 fi
 
 exit 0

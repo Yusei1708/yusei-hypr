@@ -14,17 +14,22 @@ rofi_toggle_or_replace "keybinds"
 rofi_theme="$HOME/.config/rofi/config-keybinds.rasi"
 msg='☣️ NOTE ☣️: Clicking with Mouse or Pressing ENTER will have NO function'
 
-# collect raw bind lines (strip end-of-line comments) from available files
+# collect raw bind lines from active entrypoint (Lua vs Legacy)
 files=()
-for kconf in "$HOME/.config/hypr/userprefs.lua" \
-             "$HOME/.config/hypr/hyprland.lua" \
-             "$HOME/.config/hypr/keybinds.conf" \
-             "$HOME/.config/hypr/legacy/keybinds.conf" \
-             "$HOME/.config/hypr/Laptops.conf" \
-             "$HOME/.config/hypr/UserConfigs/Laptops.conf" \
-             "$HOME/.config/hypr/UserConfigs/UserKeybinds.conf"; do
-    [[ -f "$kconf" ]] && files+=("$kconf")
-done
+if [[ -f "$HOME/.config/hypr/hyprland.lua" ]]; then
+    for kconf in "$HOME/.config/hypr/hyprland.lua" \
+                 "$HOME/.config/hypr/userprefs.lua"; do
+        [[ -f "$kconf" ]] && files+=("$kconf")
+    done
+else
+    for kconf in "$HOME/.config/hypr/keybinds.conf" \
+                 "$HOME/.config/hypr/legacy/keybinds.conf" \
+                 "$HOME/.config/hypr/Laptops.conf" \
+                 "$HOME/.config/hypr/UserConfigs/Laptops.conf" \
+                 "$HOME/.config/hypr/UserConfigs/UserKeybinds.conf"; do
+        [[ -f "$kconf" ]] && files+=("$kconf")
+    done
+fi
 
 # Resilient fallback if custom Rofi theme is missing
 rofi_args=(-dmenu -i -mesg "$msg")

@@ -45,7 +45,9 @@ safe_dev="${touchpad_device//\'/\\\'}"
 enable_touchpad() {
     printf "true" >"$status_file"
     notify-send -u low -i "$notif" " Enabling" " touchpad" 2>/dev/null || true
-    if ! hyprctl eval "hl.device({ name = '$safe_dev', enabled = true })" >/dev/null 2>&1; then
+    local out=""
+    out="$(hyprctl eval "hl.device({ name = '$safe_dev', enabled = true })" 2>&1 || true)"
+    if [[ "$out" != ok* ]]; then
         hyprctl keyword "device[$touchpad_device]:enabled" true >/dev/null 2>&1 || true
     fi
 }
@@ -53,7 +55,9 @@ enable_touchpad() {
 disable_touchpad() {
     printf "false" >"$status_file"
     notify-send -u low -i "$notif" " Disabling" " touchpad" 2>/dev/null || true
-    if ! hyprctl eval "hl.device({ name = '$safe_dev', enabled = false })" >/dev/null 2>&1; then
+    local out=""
+    out="$(hyprctl eval "hl.device({ name = '$safe_dev', enabled = false })" 2>&1 || true)"
+    if [[ "$out" != ok* ]]; then
         hyprctl keyword "device[$touchpad_device]:enabled" false >/dev/null 2>&1 || true
     fi
 }

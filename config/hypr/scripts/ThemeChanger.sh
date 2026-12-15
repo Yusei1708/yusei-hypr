@@ -59,7 +59,8 @@ if wallust theme -- "${choice}"; then
     "$HOME/.config/kitty/kitty-themes/01-Wallust.conf"
     "$HOME/.config/hypr/wallust/wallust-hyprland.conf"
   )
-  if command -v ghostty >/dev/null 2>&1 || [ -f "$HOME/.config/ghostty/wallust.conf" ]; then
+  wallust_toml="$HOME/.config/wallust/wallust.toml"
+  if [[ -f "$wallust_toml" ]] && grep -Eq '^[[:space:]]*ghostty\.template' "$wallust_toml"; then
     targets+=("$HOME/.config/ghostty/wallust.conf")
   fi
 
@@ -121,19 +122,22 @@ if wallust theme -- "${choice}"; then
     fi
   fi
 
-  # Reload Hyprland so new border colors from wallust-hyprland.conf take effect
-  if command -v hyprctl >/dev/null 2>&1; then
-    hyprctl reload >/dev/null 2>&1 || true
+  # Sync Material 3 palette files (rofi/colors.rasi, waybar/colors.css, swaync/colors.css, hypr/colors.conf)
+  if [ -x "$HOME/.local/share/yusei-hypr/scripts/theme-engine.sh" ]; then
+    "$HOME/.local/share/yusei-hypr/scripts/theme-engine.sh" --no-reload --skip-wallust >/dev/null 2>&1 || true
   fi
 
-  # Refresh bars/menus after files are ready
+  # Refresh bars/menus & reload Hyprland once after files are ready
   if [ -x "$HOME/.config/hypr/scripts/Refresh.sh" ]; then
     "$HOME/.config/hypr/scripts/Refresh.sh" >/dev/null 2>&1 || true
   else
+    if command -v hyprctl >/dev/null 2>&1; then
+      hyprctl reload config-only >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1 || true
+    fi
     if command -v waybar-msg >/dev/null 2>&1; then
       waybar-msg cmd reload >/dev/null 2>&1 || true
     else
-      pkill -SIGUSR2 waybar >/dev/null 2>&1 || true
+      pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true
     fi
   fi
 

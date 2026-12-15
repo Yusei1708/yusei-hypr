@@ -17,6 +17,7 @@
         "clock"
     ],
     "modules-right": [
+        "custom/screenrecord",
         "pulseaudio",
         "backlight",
         "battery",
@@ -120,6 +121,15 @@
         "format-disconnected": "󰤭  Offline",
         "tooltip-format": "{ifname} via {gwaddr}",
         "on-click": "nm-connection-editor"
+    },
+
+    "custom/screenrecord": {
+        "exec": "$HOME/.config/hypr/scripts/ScreenRecord.sh --waybar",
+        "return-type": "json",
+        "interval": 2,
+        "signal": 9,
+        "tooltip": true,
+        "on-click": "$HOME/.config/hypr/scripts/ScreenRecord.sh --toggle"
     },
 
     "custom/notifications": {

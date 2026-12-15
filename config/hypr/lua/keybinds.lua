@@ -134,7 +134,7 @@ end)
 -- Window Movement, Groups & Focus
 for _, d in ipairs({"left", "right", "up", "down"}) do
     local delta = ({left={x=-50,y=0}, right={x=50,y=0}, up={x=0,y=-50}, down={x=0,y=50}})[d]
-    hl.bind(mainMod .. " + SHIFT + " .. d, hl.dsp.window.resize({ x = delta.x, y = delta.y, relative = true }))
+    hl.bind(mainMod .. " + SHIFT + " .. d, hl.dsp.window.resize({ x = delta.x, y = delta.y, relative = true }), { repeating = true })
     hl.bind(mainMod .. " + CTRL + " .. d, hl.dsp.window.move({ direction = d }))
     hl.bind(mainMod .. " + ALT + " .. d, hl.dsp.window.swap({ direction = d }))
     hl.bind(mainMod .. " + " .. d, hl.dsp.focus({ direction = d }))

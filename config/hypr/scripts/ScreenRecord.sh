@@ -71,6 +71,7 @@ stop_recording() {
     fi
 
     rm -f "$PID_FILE" "$META_FILE"
+    pkill -RTMIN+9 -x waybar >/dev/null 2>&1 || true
 
     # Audio feedback
     "$sDIR/Sounds.sh" --screenshot 2>/dev/null || true
@@ -115,12 +116,44 @@ detect_recorder() {
     fi
 }
 
+# Format elapsed time and file info for Waybar custom/screenrecord JSON output
+print_waybar_json() {
+    if is_recording; then
+        local pid elapsed rec_file rec_name
+        pid=$(get_active_pid 2>/dev/null || true)
+        elapsed=""
+        if [ -n "$pid" ]; then
+            elapsed=$(ps -o etime= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)
+        fi
+        rec_name=""
+        if [ -f "$META_FILE" ]; then
+            rec_file=$(cat "$META_FILE" 2>/dev/null || true)
+            [ -n "$rec_file" ] && rec_name=$(basename "$rec_file")
+        fi
+
+        local tip="Đang quay màn hình"
+        [ -n "$elapsed" ] && tip="${tip} (${elapsed})"
+        [ -n "$rec_name" ] && tip="${tip}\\n${rec_name}"
+        tip="${tip}\\nClick để dừng quay (Super + Shift + R)"
+        # Escape backslashes for JSON (except our intentional \n) and quotes
+        tip=${tip//\"/\\\"}
+
+        printf '{"text":"●","tooltip":"%s","class":"recording","alt":"recording"}\n' "$tip"
+    else
+        printf '{"text":"","tooltip":"","class":"idle"}\n'
+    fi
+}
+
 # Parse CLI flags
 ACTION="toggle"
 AUDIO=false
 
 for arg in "$@"; do
     case "$arg" in
+        --waybar)
+            print_waybar_json
+            exit 0
+            ;;
         --status)
             if is_recording; then
                 exit 0
@@ -141,12 +174,12 @@ for arg in "$@"; do
             AUDIO=true
             ;;
         -h|--help)
-            echo "Usage: $(basename "$0") [--toggle|--region|--fullscreen] [--audio] [--status]"
+            echo "Usage: $(basename "$0") [--toggle|--region|--fullscreen] [--audio] [--status|--waybar]"
             exit 0
             ;;
         *)
             echo "Unknown option: $arg" >&2
-            echo "Usage: $(basename "$0") [--toggle|--region|--fullscreen] [--audio] [--status]" >&2
+            echo "Usage: $(basename "$0") [--toggle|--region|--fullscreen] [--audio] [--status|--waybar]" >&2
             exit 1
             ;;
     esac
@@ -226,5 +259,6 @@ REC_PID=$!
 
 echo "$REC_PID" > "$PID_FILE"
 echo "$OUTPUT_FILE" > "$META_FILE"
+pkill -RTMIN+9 -x waybar >/dev/null 2>&1 || true
 
 exit 0

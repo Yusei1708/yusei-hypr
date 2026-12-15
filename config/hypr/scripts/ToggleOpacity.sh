@@ -15,11 +15,32 @@ apply_opacity_mode() {
     local out="" rc=0
     out=$(hyprctl eval "$lua_expr" 2>&1) || rc=$?
     if [[ $rc -ne 0 || "$out" != ok* ]]; then
-        hyprctl keyword "windowrule opacity $rule_expr, ^(.*)$" >/dev/null 2>&1 || true
+        hyprctl keyword decoration:active_opacity "$level" >/dev/null 2>&1 || true
+        hyprctl keyword decoration:inactive_opacity "$level" >/dev/null 2>&1 || true
+        hyprctl keyword windowrulev2 "opacity $rule_expr,class:^(.*)$" >/dev/null 2>&1 || true
     fi
 }
 
-if [[ -e "$state_file" ]]; then
+get_live_active_opacity() {
+    local val=""
+    if command -v jq >/dev/null 2>&1; then
+        val="$(hyprctl getoption decoration:active_opacity -j 2>/dev/null | jq -r '.float // empty' 2>/dev/null || true)"
+    fi
+    if [[ -z "$val" || "$val" == "null" ]]; then
+        val="$(hyprctl getoption decoration:active_opacity 2>/dev/null | awk '/float:/{print $2; exit}' || true)"
+    fi
+    printf '%s' "$val"
+}
+
+live_op="$(get_live_active_opacity)"
+is_currently_opaque=0
+if [[ -n "$live_op" ]]; then
+    is_currently_opaque="$(awk -v v="$live_op" 'BEGIN{print (v >= 0.99 ? 1 : 0)}')"
+elif [[ -e "$state_file" ]]; then
+    is_currently_opaque=1
+fi
+
+if [[ "$is_currently_opaque" -eq 1 ]]; then
     # Enable transparency (90% uniform override)
     apply_opacity_mode "0.9"
     rm -f "$state_file"

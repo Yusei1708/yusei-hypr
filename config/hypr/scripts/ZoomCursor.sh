@@ -28,6 +28,7 @@ case "$mode" in
         ;;
 esac
 
-if ! hyprctl eval "hl.config({ cursor = { zoom_factor = $next } })" >/dev/null 2>&1; then
+out="$(hyprctl eval "hl.config({ cursor = { zoom_factor = $next } })" 2>&1 || true)"
+if [[ "$out" != ok* ]]; then
     hyprctl keyword cursor:zoom_factor "$next" >/dev/null 2>&1 || true
 fi

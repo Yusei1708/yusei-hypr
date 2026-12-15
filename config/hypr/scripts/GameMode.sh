@@ -63,10 +63,10 @@ else
         swww img "$wp_restore" >/dev/null 2>&1 || true
     fi
     if [[ -x "${SCRIPTSDIR}/WallustSwww.sh" ]]; then
-        "${SCRIPTSDIR}/WallustSwww.sh" ${wp_restore:+"$wp_restore"} >/dev/null 2>&1 &
+        "${SCRIPTSDIR}/WallustSwww.sh" ${wp_restore:+"$wp_restore"} >/dev/null 2>&1 || true
+    else
+        hyprctl reload config-only >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1 || true
     fi
-    sleep 0.2
-    hyprctl reload config-only >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1 || true
     if [[ -x "${SCRIPTSDIR}/Refresh.sh" ]]; then
         "${SCRIPTSDIR}/Refresh.sh" >/dev/null 2>&1 &
     fi

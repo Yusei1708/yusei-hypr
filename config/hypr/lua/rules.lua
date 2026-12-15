@@ -91,7 +91,6 @@ for _, r in ipairs({
     { match = { class = "^(yad)$" }, float = true, center = true, size = "(monitor_w*0.2) (monitor_h*0.2)" },
     { name = "Whatsapp-zapzap", match = { class = "^([Ww]hatsapp-for-linux|ZapZap|com.rtosta.zapzap)$" }, center = true, size = "(monitor_w*0.6) (monitor_h*0.7)" },
     { name = "Thunar-Progress-bar", match = { class = "^(thunar)$", title = "^(File Operation Progress)$" }, float = true, center = true, size = "(monitor_w*0.26) (monitor_h*0.18)" },
-    { name = "Picture-in-Picture", match = { title = "^(Picture-in-Picture)$" }, float = true, move = "72% 7%", opacity = "0.95 override 0.75 override", pin = true, keep_aspect_ratio = true, size = "(monitor_w*0.3) (monitor_h*0.3)" },
     { match = { class = "^(jetbrains-.+)$" }, no_initial_focus = true },
     { match = { fullscreen = true }, idle_inhibit = "fullscreen" },
 }) do
@@ -110,6 +109,9 @@ for _, op in ipairs({
 }) do
     hl.window_rule({ match = { tag = op[1] }, opacity = op[2] })
 end
+
+-- Placed AFTER per-tag opacity rules so browser PiP keeps its dedicated opacity
+hl.window_rule({ name = "Picture-in-Picture", match = { title = "^(Picture-in-Picture)$" }, float = true, move = "72% 7%", opacity = "0.95 override 0.75 override", pin = true, keep_aspect_ratio = true, size = "(monitor_w*0.3) (monitor_h*0.3)" })
 
 -- Native slide-top animation for dropterm (prevents close ghost-border artifact)
 hl.window_rule({ match = { class = "^(kitty-dropterm)$" }, float = true, animation = "slide top" })

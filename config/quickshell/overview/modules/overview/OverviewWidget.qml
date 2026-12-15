@@ -114,7 +114,8 @@ Item {
                                 onClicked: {
                                     if (root.draggingTargetWorkspace === -1) {
                                         GlobalStates.overviewOpen = false
-                                        Hyprland.dispatch(`hl.dsp.focus({ workspace = '${workspaceValue}' })`)
+                                        const wsExpr = /^\d+$/.test(String(workspaceValue)) ? workspaceValue : `'${workspaceValue}'`;
+                                        Hyprland.dispatch(`hl.dsp.focus({ workspace = ${wsExpr} })`)
                                     }
                                 }
                             }
@@ -247,7 +248,8 @@ Item {
                             window.Drag.active = false
                             root.draggingFromWorkspace = -1
                             if (targetWorkspace !== -1 && targetWorkspace !== windowData?.workspace.id) {
-                                Hyprland.dispatch(`hl.dsp.window.move({ window = 'address:${window.windowData?.address}', workspace = '${targetWorkspace}', follow = false })`)
+                                const wsExpr = /^\d+$/.test(String(targetWorkspace)) ? targetWorkspace : `'${targetWorkspace}'`;
+                                Hyprland.dispatch(`hl.dsp.window.move({ window = 'address:${window.windowData?.address}', workspace = ${wsExpr}, follow = false })`)
                                 updateWindowPosition.restart()
                             }
                             else {

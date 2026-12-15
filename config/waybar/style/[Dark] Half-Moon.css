@@ -220,6 +220,36 @@ color: #F3F4F5;
 	padding: 2px 15px;
 }
 
+@keyframes rec_pulse {
+	0% {
+		color: #ff3b30;
+	}
+	50% {
+		color: #ff8a80;
+	}
+	100% {
+		color: #ff3b30;
+	}
+}
+
+#custom-screenrecord {
+	background: transparent;
+	margin: 0px;
+	padding: 0px;
+	min-width: 0px;
+}
+
+#custom-screenrecord.recording {
+	color: #ff3b30;
+	background: #0F1419;
+	border: 1px solid rgba(255, 59, 48, 0.55);
+	border-radius: 50px 50px;
+	margin: 5px;
+	padding: 2px 10px;
+	font-size: 14px;
+	animation: rec_pulse 1.2s ease-in-out infinite;
+}
+
 #pulseaudio {
 	color: #59C2FF;
 	background: #0F1419;

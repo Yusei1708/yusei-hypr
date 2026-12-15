@@ -13,8 +13,11 @@ if [[ -z "$TERMINAL" ]]; then TERMINAL=kitty; fi
 
 log() { (( DEBUG )) && printf '[dropdown] %s\n' "$*" >&2 || true; }
 dispatch() {
-    if ! hyprctl dispatch "$1" >/dev/null 2>&1; then
-        :
+    local out="" rc=0
+    out="$(hyprctl dispatch "$1" 2>&1)" || rc=$?
+    if [[ $rc -ne 0 || "$out" != ok* ]]; then
+        log "dispatch failed ($rc): $out"
+        return 1
     fi
 }
 

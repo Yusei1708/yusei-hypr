@@ -39,15 +39,15 @@ get_current_layout_info() {
     if ! is_ignored "$name"; then
       found_kb=true
       local layout_mapping_str=$(hyprctl devices -j |
-        jq -r --arg name "$name" '.keyboards[] | select(.name==$name).layout')
+        jq -r --arg name "$name" 'first(.keyboards[] | select(.name==$name) | .layout) // empty')
       IFS="," read -r -a layout_mapping <<<"$layout_mapping_str"
 
       local variant_mapping_str=$(hyprctl devices -j |
-        jq -r --arg name "$name" '.keyboards[] | select(.name==$name).variant')
+        jq -r --arg name "$name" 'first(.keyboards[] | select(.name==$name) | .variant) // empty')
       IFS="," read -r -a variant_mapping <<<"$variant_mapping_str"
 
       layout_index=$(hyprctl devices -j |
-        jq -r --arg name "$name" '.keyboards[] | select(.name==$name).active_layout_index')
+        jq -r --arg name "$name" 'first(.keyboards[] | select(.name==$name) | .active_layout_index) // 0')
       break
     fi
   done <<< "$(get_keyboard_names)"
@@ -99,6 +99,10 @@ elif [[ "$1" == "switch" ]]; then
 
   layout_count=${#layout_mapping[@]}
   echo "Number of layouts: $layout_count"
+  if [ "$layout_count" -le 0 ]; then
+    echo "No keyboard layouts configured." >&2
+    exit 1
+  fi
 
   next_index=$(( (layout_index + 1) % layout_count ))
   new_layout="${layout_mapping[$next_index]}"

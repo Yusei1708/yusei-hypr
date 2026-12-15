@@ -25,6 +25,51 @@ static int check_waybar_process(void) {
     return 0;
 }
 
+static void sanitize_ld_preload(void) {
+    const char *orig = getenv("LD_PRELOAD");
+    if (!orig || !*orig) {
+        return;
+    }
+    char *copy = strdup(orig);
+    if (!copy) {
+        return;
+    }
+    char *out = calloc(1, strlen(orig) + 1);
+    if (!out) {
+        free(copy);
+        return;
+    }
+
+    int first = 1;
+    char *saveptr = NULL;
+    for (char *tok = strtok_r(copy, ": \t\n", &saveptr);
+         tok != NULL;
+         tok = strtok_r(NULL, ": \t\n", &saveptr)) {
+        if (!*tok) {
+            continue;
+        }
+        const char *slash = strrchr(tok, '/');
+        const char *base = slash ? (slash + 1) : tok;
+        if (strcmp(base, "libwaybar-hyprland.so") == 0) {
+            continue;
+        }
+        if (!first) {
+            strcat(out, ":");
+        }
+        strcat(out, tok);
+        first = 0;
+    }
+
+    if (out[0] == '\0') {
+        unsetenv("LD_PRELOAD");
+    } else {
+        setenv("LD_PRELOAD", out, 1);
+    }
+
+    free(out);
+    free(copy);
+}
+
 static void ensure_compat_init(void) {
     if (!real_write) {
         real_write = dlsym(RTLD_NEXT, "write");
@@ -34,6 +79,9 @@ static void ensure_compat_init(void) {
     }
     if (!proc_checked) {
         is_waybar_proc = check_waybar_process();
+        if (is_waybar_proc) {
+            sanitize_ld_preload();
+        }
         proc_checked = 1;
     }
 }

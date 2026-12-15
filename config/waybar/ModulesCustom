@@ -287,6 +287,15 @@
 	"tooltip": false
 },
 
+"custom/screenrecord": {
+	"exec": "$HOME/.config/hypr/scripts/ScreenRecord.sh --waybar",
+	"return-type": "json",
+	"interval": 2,
+	"signal": 9,
+	"tooltip": true,
+	"on-click": "$HOME/.config/hypr/scripts/ScreenRecord.sh --toggle"
+},
+
 "custom/arrow10": {
 	"format": "",
 	"tooltip": false

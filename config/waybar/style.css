@@ -153,6 +153,23 @@ window#waybar {
     color: @secondary;
 }
 
+#custom-screenrecord {
+    background: transparent;
+    border: none;
+    margin: 0;
+    padding: 0;
+}
+
+#custom-screenrecord.recording {
+    color: #ff3b30;
+    background: @surface;
+    border: 1px solid rgba(255, 59, 48, 0.6);
+    border-radius: 16px;
+    padding: 4px 10px;
+    margin: 0 3px;
+    font-size: 14px;
+}
+
 #custom-power {
     color: @error;
     padding: 4px 12px;

@@ -104,7 +104,8 @@ Scope {
                             if (targetId > maxWorkspaceId) targetId -= workspacesPerGroup;
                         }
                         
-                        Hyprland.dispatch("hl.dsp.focus({ workspace = '" + targetId + "' })");
+                        const wsExpr = /^\d+$/.test(String(targetId)) ? targetId : `'${targetId}'`;
+                        Hyprland.dispatch(`hl.dsp.focus({ workspace = ${wsExpr} })`);
                         event.accepted = true;
                     }
                 }

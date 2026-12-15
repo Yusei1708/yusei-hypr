@@ -6,7 +6,7 @@
 # preserving notifications with actions or critical urgency.
 # ==============================================================================
 
-STATE_FILE="${SWAYNC_SINGLE_POPUP_STATE:-/tmp/.yusei_swaync_active_id}"
+STATE_FILE="${SWAYNC_SINGLE_POPUP_STATE:-${XDG_RUNTIME_DIR:-/tmp}/.yusei_swaync_active_id}"
 ACTION_MARKER="${XDG_RUNTIME_DIR:-/tmp}/.yusei_swaync_action_pending"
 CUR_ID="${SWAYNC_ID:-}"
 

@@ -26,18 +26,17 @@ INTERVAL=1800
 
 while true; do
 	sleep 0.1
-	find "$1" \
+	find "$1" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' \) \
 		| while read -r img; do
 			echo "$((RANDOM % 1000)):$img"
 		done \
 		| sort -n | cut -d':' -f2- \
 		| while read -r img; do
-			swww img -o $focused_monitor "$img"
-			# Regenerate colors from the exact image path to avoid cache races
-			$HOME/.config/hypr/scripts/WallustSwww.sh "$img"
-			# Refresh UI components that depend on wallust output
-			$wallust_refresh
-			sleep $INTERVAL
+			swww img -o "$focused_monitor" "$img"
+			# Regenerate colors from the exact image path and refresh UI cleanly
+			"$HOME/.config/hypr/scripts/WallustSwww.sh" "$img"
+			swaync-client --reload-config >/dev/null 2>&1 || true
+			sleep "$INTERVAL"
 			
 		done
 	sleep 1

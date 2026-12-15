@@ -28,23 +28,22 @@ done
 
 # quit quickshell & relaunch quickshell overview
 if command -v qs >/dev/null 2>&1; then
-    pkill qs 2>/dev/null || true
+    pkill -x qs 2>/dev/null || true
     qs -c overview >/dev/null 2>&1 &
 fi
 
-# Wallust refresh (synchronous to ensure colors are ready)
+# Wallust refresh (synchronous; handles hyprctl reload & RainbowBorders via config.reloaded)
 if [ -x "${SCRIPTSDIR}/WallustSwww.sh" ]; then
     "${SCRIPTSDIR}/WallustSwww.sh"
+elif [[ ! -f "$HOME/.config/hypr/hyprland.lua" ]]; then
+    if file_exists "${UserScripts}/RainbowBorders.sh"; then
+        "${UserScripts}/RainbowBorders.sh" &
+    elif [[ ! -f "${UserScripts}/RainbowBorders.sh.bak" && ! -f "${UserScripts}/RainbowBorders.bak.sh" ]] && file_exists "${SCRIPTSDIR}/RainbowBorders.sh"; then
+        "${SCRIPTSDIR}/RainbowBorders.sh" &
+    fi
 fi
 
 # Reload swaync config
 swaync-client --reload-config >/dev/null 2>&1 || true
-
-# Relaunching rainbow borders if enabled
-if file_exists "${UserScripts}/RainbowBorders.sh"; then
-    "${UserScripts}/RainbowBorders.sh" &
-elif [[ ! -f "${UserScripts}/RainbowBorders.sh.bak" && ! -f "${UserScripts}/RainbowBorders.bak.sh" ]] && file_exists "${SCRIPTSDIR}/RainbowBorders.sh"; then
-    "${SCRIPTSDIR}/RainbowBorders.sh" &
-fi
 
 exit 0

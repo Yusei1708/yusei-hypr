@@ -55,7 +55,10 @@ swww="swww img"
 effect="--transition-bezier .43,1.19,1,.4 --transition-fps 60 --transition-type grow --transition-pos 0.925,0.977 --transition-duration 2"
 
 # Determine current theme mode
-if [ "$(cat $HOME/.cache/.theme_mode)" = "Light" ]; then
+mkdir -p "$HOME/.cache"
+current_mode=""
+[[ -f "$HOME/.cache/.theme_mode" ]] && current_mode="$(cat "$HOME/.cache/.theme_mode" 2>/dev/null || true)"
+if [ "$current_mode" = "Light" ]; then
     next_mode="Dark"
     # Logic for Dark mode
     wallpaper_path="$dark_wallpapers"
@@ -272,11 +275,13 @@ update_theme_mode
 
 ${SCRIPTSDIR}/WallustSwww.sh &&
 
-sleep 1
-# Stop legacy swaybg only; Refresh.sh reloads waybar (SIGUSR2) and swaync cleanly
+# Stop legacy swaybg only; reload Waybar in-place and restart Quickshell cleanly
 killall -q swaybg 2>/dev/null || true
-
-${SCRIPTSDIR}/Refresh.sh 
+pkill -SIGUSR2 -x waybar 2>/dev/null || true
+if command -v qs >/dev/null 2>&1; then
+    pkill -x qs 2>/dev/null || true
+    qs -c overview >/dev/null 2>&1 &
+fi
 
 sleep 0.5
 # Display notifications for theme and icon changes 

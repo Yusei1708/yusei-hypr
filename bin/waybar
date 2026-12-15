@@ -18,7 +18,11 @@ for p in "$HOME/.local/lib/libwaybar-hyprland.so" "$REPO_DIR/lib/libwaybar-hyprl
 done
 
 if [[ -n "$COMPAT_LIB" ]]; then
-    export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$COMPAT_LIB"
+    case ":${LD_PRELOAD:-}:" in
+        *":${COMPAT_LIB}:"*) ;;
+        "::") export LD_PRELOAD="$COMPAT_LIB" ;;
+        *) export LD_PRELOAD="${COMPAT_LIB}:${LD_PRELOAD}" ;;
+    esac
 fi
 
 exec /usr/bin/waybar "$@"

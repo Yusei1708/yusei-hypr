@@ -116,22 +116,17 @@ if pidof waybar >/dev/null 2>&1; then
   killall -SIGUSR2 waybar 2>/dev/null || true
 fi
 
-if [ -f "$HOME/.config/hypr/wallust/wallust-hyprland.conf" ]; then
-  c12=$(grep -E '^\$color12\s*=' "$HOME/.config/hypr/wallust/wallust-hyprland.conf" | sed -E 's/.*=\s*//' | tr -d '[:space:]' || true)
-  c10=$(grep -E '^\$color10\s*=' "$HOME/.config/hypr/wallust/wallust-hyprland.conf" | sed -E 's/.*=\s*//' | tr -d '[:space:]' || true)
-  if [[ -n "$c12" && -n "$c10" ]]; then
-    hyprctl eval "hl.config({ general = { col = { active_border = '$c12', inactive_border = '$c10' } } })" >/dev/null 2>&1 || true
-  fi
-fi
-
 swaync-client -rs >/dev/null 2>&1 || true
 hyprctl reload config-only >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1 || true
 
-# Re-apply glowing/rainbow active border gradient unless explicitly disabled via .bak
-_us_rb="$HOME/.config/hypr/UserScripts/RainbowBorders.sh"
-_sc_rb="$HOME/.config/hypr/scripts/RainbowBorders.sh"
-if [[ -x "$_us_rb" ]]; then
-  "$_us_rb" >/dev/null 2>&1 &
-elif [[ ! -f "${_us_rb}.bak" && ! -f "$HOME/.config/hypr/UserScripts/RainbowBorders.bak.sh" && -x "$_sc_rb" ]]; then
-  "$_sc_rb" >/dev/null 2>&1 &
+# In Lua mode (hyprland.lua), config.reloaded hook already triggers RainbowBorders.sh.
+# Only spawn manually for legacy .conf setups where config.reloaded hook does not exist.
+if [[ ! -f "$HOME/.config/hypr/hyprland.lua" ]]; then
+  _us_rb="$HOME/.config/hypr/UserScripts/RainbowBorders.sh"
+  _sc_rb="$HOME/.config/hypr/scripts/RainbowBorders.sh"
+  if [[ -x "$_us_rb" ]]; then
+    "$_us_rb" >/dev/null 2>&1 &
+  elif [[ ! -f "${_us_rb}.bak" && ! -f "$HOME/.config/hypr/UserScripts/RainbowBorders.bak.sh" && -x "$_sc_rb" ]]; then
+    "$_sc_rb" >/dev/null 2>&1 &
+  fi
 fi

@@ -45,6 +45,7 @@
 	],
 
 "modules-right": [
+	"custom/screenrecord",
 	"tray",
 	"network#speed",
 	"custom/separator#dot-line",

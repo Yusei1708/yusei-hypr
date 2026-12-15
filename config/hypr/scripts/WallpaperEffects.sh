@@ -81,20 +81,15 @@ main() {
             notify-send -u normal -i "$iDIR/ja.png"  "Applying:" "$choice effects"
             eval "${effects[$choice]}"
             
-            # intial kill process
-            for pid in swaybg mpvpaper; do
-            killall -SIGUSR1 "$pid"
-            done
+            # Kill incompatible legacy wallpaper daemons cleanly
+            pkill -x swaybg 2>/dev/null || true
+            pkill -x mpvpaper 2>/dev/null || true
 
-            sleep 1
-            swww img -o "$focused_monitor" "$wallpaper_output" $SWWW_PARAMS &
+            sleep 0.5
+            swww img -o "$focused_monitor" "$wallpaper_output" $SWWW_PARAMS
 
-            sleep 2
-  
-            wallust run "$wallpaper_output" -s &
-            sleep 1
-            # Refresh rofi, waybar, wallust palettes
-            "${SCRIPTSDIR}/Refresh.sh"
+            # Update wallust, M3 palettes, bars, and Hyprland synchronously
+            "${SCRIPTSDIR}/WallustSwww.sh" "$wallpaper_output"
             notify-send -u low -i "$iDIR/ja.png" "$choice" "effects applied"
         else
             echo "Effect '$choice' not recognized."
