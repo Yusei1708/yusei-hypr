@@ -500,18 +500,45 @@ class DecorationsManager:
         return None
 
     def _read_persisted_state(self) -> Dict[str, Any]:
-        """Reads base decorations.conf + UserDecorations.conf + yusei-decorations.lua."""
+        """Reads base decorations (Lua/legacy) + UserDecorations.conf + yusei-decorations.lua."""
         state = get_default_state()
         hypr_dir = self._get_hypr_dir()
-        base_deco = hypr_dir / "legacy" / "decorations.conf"
-        if not base_deco.exists():
-            base_deco = hypr_dir / "decorations.conf"
-        for cfg in (base_deco, self.get_user_decorations_path()):
-            if not cfg.exists():
-                continue
+        base_deco = hypr_dir / "lua" / "decorations.lua"
+        if base_deco.exists():
             try:
-                parsed = parse_decorations_text(cfg.read_text(encoding="utf-8", errors="ignore"))
-                state.update(parsed)
+                lua_txt = base_deco.read_text(encoding="utf-8", errors="ignore")
+                for key, pat in (
+                    ("rounding", r"\brounding\s*=\s*(\d+)"),
+                    ("active_opacity", r"\bactive_opacity\s*=\s*([0-9]+(?:\.[0-9]+)?)"),
+                    ("inactive_opacity", r"\binactive_opacity\s*=\s*([0-9]+(?:\.[0-9]+)?)"),
+                    ("fullscreen_opacity", r"\bfullscreen_opacity\s*=\s*([0-9]+(?:\.[0-9]+)?)"),
+                    ("blur_enabled", r"\bblur\s*=\s*\{[^}]*\benabled\s*=\s*(true|false)"),
+                    ("blur_size", r"\bblur\s*=\s*\{[^}]*\bsize\s*=\s*(\d+)"),
+                    ("blur_passes", r"\bblur\s*=\s*\{[^}]*\bpasses\s*=\s*(\d+)"),
+                    ("blur_vibrancy", r"\bblur\s*=\s*\{[^}]*\bvibrancy\s*=\s*([0-9]+(?:\.[0-9]+)?)"),
+                    ("blur_xray", r"\bblur\s*=\s*\{[^}]*\bxray\s*=\s*(true|false)"),
+                    ("blur_ignore_opacity", r"\bblur\s*=\s*\{[^}]*\bignore_opacity\s*=\s*(true|false)"),
+                ):
+                    m = re.search(pat, lua_txt, flags=re.S)
+                    if m:
+                        val = m.group(1)
+                        state[key] = _coerce_field_value(key, val)
+            except Exception:
+                pass
+        else:
+            legacy_deco = hypr_dir / "legacy" / "decorations.conf"
+            if not legacy_deco.exists():
+                legacy_deco = hypr_dir / "decorations.conf"
+            if legacy_deco.exists():
+                try:
+                    state.update(parse_decorations_text(legacy_deco.read_text(encoding="utf-8", errors="ignore")))
+                except Exception:
+                    pass
+
+        user_deco = self.get_user_decorations_path()
+        if user_deco.exists():
+            try:
+                state.update(parse_decorations_text(user_deco.read_text(encoding="utf-8", errors="ignore")))
             except Exception:
                 pass
         lua_override = self._read_override_lua_mode()
@@ -700,6 +727,14 @@ class DecorationsManager:
                     timeout=2,
                     check=False,
                 )
+                if override_transitioned_off:
+                    subprocess.run(
+                        ["hyprctl", "reload", "config-only"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3,
+                        check=False,
+                    )
                 return "keyword"
             except Exception:
                 pass

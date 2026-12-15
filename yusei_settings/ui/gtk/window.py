@@ -161,11 +161,11 @@ def _read_default_apps(home: Path) -> Tuple[str, str]:
                     if not clean:
                         continue
                     if term is None:
-                        m = re.match(r"^(?:local\s+)?terminal\s*=\s*[\"']([^\"']+)[\"']", clean)
+                        m = re.match(r"^(?:local\s+|C\.)?terminal\s*=\s*[\"']([^\"']+)[\"']", clean)
                         if m:
                             term = m.group(1).strip()
                     if files is None:
-                        m = re.match(r"^(?:local\s+)?fileManager\s*=\s*[\"']([^\"']+)[\"']", clean)
+                        m = re.match(r"^(?:local\s+|C\.)?fileManager\s*=\s*[\"']([^\"']+)[\"']", clean)
                         if m:
                             files = m.group(1).strip()
             except Exception:
@@ -1584,7 +1584,7 @@ def launch_gtk_app(workspace_root: Optional[str] = None, target_home: Optional[s
                 self._show_error(win, "Không tìm thấy công cụ", f"Tệp không tồn tại: {script_path}")
                 return
             try:
-                subprocess.Popen(["bash", str(script_path)])
+                subprocess.Popen(["bash", str(script_path)], env=self.safety._build_user_env())
             except Exception as exc:
                 self._show_error(win, "Không thể khởi chạy công cụ", str(exc))
 

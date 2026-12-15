@@ -1287,7 +1287,7 @@ class KeybindParser:
                 "userScripts": "~/.config/hypr/UserScripts",
                 "terminal": "kitty",
                 "fileManager": "thunar",
-                "rofiMenu": "pkill -x rofi || rofi -show drun -modi drun,filebrowser,run,window",
+                "rofiMenu": "~/.config/hypr/scripts/RofiToggle.sh drun -show drun -modi drun,filebrowser,run,window",
             }
         }
         cleaned_lines = [re.sub(r"^\s*local\s+C\s*=\s*\.\.\.\s*$", "-- ctx", ln) for ln in lines]

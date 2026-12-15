@@ -366,11 +366,13 @@ class SafetyEngine:
         canonical_cat = self.normalize_category(category)
         impact = self.analyze_impact(canonical_cat, item_id, source_path)
 
-        # Verify resolved source file exists before creating snapshots or mutating configs
+        # Verify resolved source file exists & valid before creating snapshots or mutating configs
         for item in impact["affected_files"]:
             src = Path(item["source"])
             if not src.exists() or not src.is_file():
                 raise FileNotFoundError(f"Source file not found: {src}")
+            if item["action"] == "modify_theme_directive" and src.name == "config.rasi":
+                raise ValueError("Cannot point Rofi @theme to config.rasi itself.")
 
         targets_to_backup = [f["target"] for f in impact["affected_files"]]
         snapshot_id = None if skip_snapshot else self.create_snapshot(targets_to_backup)
@@ -433,7 +435,7 @@ class SafetyEngine:
                     content = target_p.read_text(encoding="utf-8", errors="ignore")
 
                 local_theme = target_p.parent / "themes" / source_p.name
-                if not local_theme.exists() or local_theme.resolve() != source_p.resolve():
+                if not local_theme.exists():
                     local_theme.parent.mkdir(parents=True, exist_ok=True)
                     if source_p.resolve() != local_theme.resolve():
                         shutil.copy2(source_p, local_theme)
@@ -445,22 +447,45 @@ class SafetyEngine:
                 )
                 new_theme_line = f'@theme "{theme_ref}"'
 
-                lines = content.splitlines()
-                replaced = False
-                new_lines = []
-                for line in lines:
-                    if line.strip().startswith("@theme"):
-                        if not replaced:
-                            new_lines.append(new_theme_line)
-                            replaced = True
+                if not content.strip():
+                    shared_fonts = target_p.parent / "0-shared-fonts.rasi"
+                    if shared_fonts.exists() or is_live_session:
+                        fonts_ref = "~/.config/rofi/0-shared-fonts.rasi" if is_live_session else str(shared_fonts)
+                        content = f'@import "{fonts_ref}"\n\n{new_theme_line}\n'
                     else:
-                        new_lines.append(line)
-
-                if replaced:
-                    content = "\n".join(new_lines) + "\n"
+                        content = f"{new_theme_line}\n"
                 else:
-                    base = content.rstrip("\n")
-                    content = f"{base}\n{new_theme_line}\n" if base else f"{new_theme_line}\n"
+                    lines = content.splitlines()
+                    replaced = False
+                    in_block_comment = False
+                    new_lines = []
+                    for line in lines:
+                        stripped = line.strip()
+                        if in_block_comment:
+                            new_lines.append(line)
+                            if "*/" in stripped:
+                                in_block_comment = False
+                            continue
+                        if stripped.startswith("/*"):
+                            new_lines.append(line)
+                            if "*/" not in stripped:
+                                in_block_comment = True
+                            continue
+                        if stripped.startswith("@theme"):
+                            if not replaced:
+                                new_lines.append(new_theme_line)
+                                replaced = True
+                        else:
+                            new_lines.append(line)
+
+                    if replaced:
+                        content = "\n".join(new_lines) + "\n"
+                    else:
+                        base = content.rstrip("\n")
+                        content = f"{base}\n{new_theme_line}\n" if base else f"{new_theme_line}\n"
+
+                if target_p.is_symlink():
+                    target_p.unlink()
                 target_p.write_text(content, encoding="utf-8")
 
             elif item["action"] == "modify_include_directive":
@@ -472,13 +497,29 @@ class SafetyEngine:
                 content = ""
                 if target_p.exists():
                     content = target_p.read_text(encoding="utf-8", errors="ignore")
+                content = re.sub(
+                    r"(?ms)^[ \t]*# BEGIN_KITTY_THEME\b.*?^# END_KITTY_THEME[^\r\n]*\r?\n?",
+                    "",
+                    content,
+                )
+                content = re.sub(
+                    r"^[ \t]*(?:#[ \t]*)?include[ \t]+current-theme\.conf[ \t]*\r?\n?",
+                    "",
+                    content,
+                    flags=re.MULTILINE,
+                )
                 new_inc_line = f"include ./kitty-themes/{source_p.name}"
-                inc_pattern = re.compile(r"^[ \t]*(?:#[ \t]*)?include[ \t]+\./kitty-themes/[^\r\n]*", re.MULTILINE)
-                if inc_pattern.search(content):
-                    content = inc_pattern.sub(new_inc_line, content, count=1)
+                active_pat = re.compile(r"^[ \t]*include[ \t]+\./kitty-themes/[^\r\n]*", re.MULTILINE)
+                any_pat = re.compile(r"^[ \t]*(?:#[ \t]*)?include[ \t]+\./kitty-themes/[^\r\n]*", re.MULTILINE)
+                if active_pat.search(content):
+                    content = active_pat.sub(new_inc_line, content, count=1)
+                elif any_pat.search(content):
+                    content = any_pat.sub(new_inc_line, content, count=1)
                 else:
                     base = content.rstrip("\n")
                     content = f"{base}\n{new_inc_line}\n" if base else f"{new_inc_line}\n"
+                if target_p.is_symlink():
+                    target_p.unlink()
                 target_p.write_text(content, encoding="utf-8")
 
             elif item["action"] == "modify_source_directive":
@@ -503,7 +544,7 @@ class SafetyEngine:
             if canonical_cat in ("waybar_layout", "waybar_style"):
                 try:
                     sig_proc = subprocess.run(
-                        ["pkill", "-SIGUSR2", "waybar"],
+                        ["pkill", "-SIGUSR2", "-x", "waybar"],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         check=False,
@@ -516,6 +557,18 @@ class SafetyEngine:
                             stderr=subprocess.DEVNULL,
                             start_new_session=True,
                         )
+                except Exception:
+                    pass
+            elif canonical_cat == "rofi_theme":
+                try:
+                    subprocess.run(
+                        ["pkill", "-x", "rofi"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                    mode_file = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "yusei-rofi.mode"
+                    mode_file.unlink(missing_ok=True)
                 except Exception:
                     pass
             elif canonical_cat == "kitty_theme":
@@ -646,6 +699,32 @@ class SafetyEngine:
                     raise ValueError(f"Backup file escapes snapshot directory: {backup_rel!r}")
                 shutil.copy2(backup_file, orig_p)
                 restored.append({"file": str(orig_p), "action": "restored_file"})
+
+        real_home = Path(os.environ.get("HOME", str(Path.home()))).resolve()
+        if self.home == real_home and restored:
+            restored_paths = [str(r.get("file", "")) for r in restored]
+            if any("/waybar/" in p for p in restored_paths):
+                try:
+                    subprocess.run(["pkill", "-SIGUSR2", "-x", "waybar"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                except Exception:
+                    pass
+            if any("/kitty/" in p for p in restored_paths):
+                try:
+                    subprocess.run(["pkill", "-SIGUSR1", "-x", "kitty"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                except Exception:
+                    pass
+            if any("/hypr/" in p for p in restored_paths):
+                try:
+                    subprocess.run(["hyprctl", "reload", "config-only"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3)
+                except Exception:
+                    pass
+            if any("/rofi/" in p for p in restored_paths):
+                try:
+                    subprocess.run(["pkill", "-x", "rofi"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    mode_file = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "yusei-rofi.mode"
+                    mode_file.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
         return {
             "success": True,

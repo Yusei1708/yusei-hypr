@@ -101,13 +101,14 @@ class StateManager:
             return "End-4-Material3"
         try:
             content = cfg.read_text(encoding="utf-8", errors="ignore")
-            match = re.search(
-                r'^\s*@theme\s+["\'](?:[^"\']*/)?rofi/themes/([^"\']+)\.rasi["\']',
-                content,
+            stripped = re.sub(r"/\*.*?\*/", "", content, flags=re.S)
+            matches = re.findall(
+                r'^\s*@theme\s+["\'](?:[^"\']*/)?([^/"\']+)\.rasi["\']',
+                stripped,
                 flags=re.MULTILINE,
             )
-            if match:
-                return match.group(1)
+            if matches:
+                return matches[-1]
             if "Material 3" in content or "End-4" in content:
                 return "End-4-Material3"
         except Exception:
@@ -132,20 +133,23 @@ class StateManager:
         return "01-Wallust"
 
     def get_active_hyprland_animation(self) -> str:
-        cfg = self.config_dir / "hypr" / "animations.conf"
-        if not cfg.exists():
-            return "00-default"
-        try:
-            content = cfg.read_text(encoding="utf-8", errors="ignore")
-            match = re.search(
-                r'^\s*source\s*=\s*\./animations/([^"\'\r\n#]+?)\.conf\s*(?:#.*)?$',
-                content,
-                flags=re.MULTILINE,
-            )
-            if match:
-                return match.group(1).strip()
-        except Exception:
-            pass
+        for cfg in (
+            self.config_dir / "hypr" / "UserConfigs" / "UserAnimations.conf",
+            self.config_dir / "hypr" / "animations.conf",
+        ):
+            if not cfg.exists():
+                continue
+            try:
+                content = cfg.read_text(encoding="utf-8", errors="ignore")
+                match = re.search(
+                    r'^\s*source\s*=\s*(?:\./|\.\./)animations/([^"\'\r\n#]+?)\.conf\s*(?:#.*)?$',
+                    content,
+                    flags=re.MULTILINE,
+                )
+                if match:
+                    return match.group(1).strip()
+            except Exception:
+                pass
         return "00-default"
 
     def _wallpaper_path_to_id(self, raw_path: str, base_dir: Optional[Path] = None) -> str:

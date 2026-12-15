@@ -260,13 +260,37 @@ yusei_deploy_all_configs() {
             yusei_overlay_config_dir "$repo_root/config/$dir" "$dst_dir" "$dir"
 
             if [[ "$dir" == "hypr" && "$had_hypr_before" = "true" ]]; then
-                # Đảm bảo animations.conf giữ/có fadeDpms, 0 để tránh chớp màn hình khi wake
+                # Đảm bảo animations.conf giữ/có fadeDpms, 0 bên trong animations {} để tránh chớp màn hình khi wake
                 if [[ -f "$dst_dir/animations.conf" ]] && ! grep -Eq 'fadeDpms' "$dst_dir/animations.conf"; then
-                    {
-                        echo ""
-                        echo "# Prevent flicker on DPMS wake (preserved by yusei-hypr)"
-                        echo "animation = fadeDpms, 0"
-                    } >> "$dst_dir/animations.conf"
+                    if grep -Eq '^[[:space:]]*animations[[:space:]]*\{' "$dst_dir/animations.conf"; then
+                        awk '
+                            BEGIN { inserted = 0 }
+                            {
+                                lines[NR] = $0
+                            }
+                            END {
+                                close_idx = 0
+                                for (i = NR; i >= 1; i--) {
+                                    if (lines[i] ~ /^[[:space:]]*\}[[:space:]]*$/) {
+                                        close_idx = i
+                                        break
+                                    }
+                                }
+                                for (i = 1; i <= NR; i++) {
+                                    if (i == close_idx && !inserted) {
+                                        print "    animation = fadeDpms, 0"
+                                        inserted = 1
+                                    }
+                                    print lines[i]
+                                }
+                                if (!inserted) {
+                                    print "animations {\n    animation = fadeDpms, 0\n}"
+                                }
+                            }
+                        ' "$dst_dir/animations.conf" > "$dst_dir/animations.conf.tmp.$$" && mv -f "$dst_dir/animations.conf.tmp.$$" "$dst_dir/animations.conf"
+                    else
+                        printf '\n# Prevent flicker on DPMS wake (preserved by yusei-hypr)\nanimations {\n    animation = fadeDpms, 0\n}\n' >> "$dst_dir/animations.conf"
+                    fi
                 fi
                 # Kẹp an toàn speed > 100 trong UserAnimations.conf/animations.conf hiện có (Hyprland 0.57+)
                 _yusei_clamp_anim_file_speeds "$dst_dir/UserConfigs/UserAnimations.conf"
@@ -344,9 +368,9 @@ yusei_sync_wallpapers() {
     mkdir -p "$pictures_dir/wallpapers"
     if [[ -d "$repo_root/assets/wallpapers" ]]; then
         echo -e "${BLUE}:: Đang đồng bộ bộ sưu tập hình nền vào $pictures_dir/wallpapers...${NC}"
-        cp -n "$repo_root/assets/wallpapers"/* "$pictures_dir/wallpapers/" 2>/dev/null || true
+        cp -rn "$repo_root/assets/wallpapers"/* "$pictures_dir/wallpapers/" 2>/dev/null || true
         local wp_count
-        wp_count="$(find "$repo_root/assets/wallpapers" -maxdepth 1 -type f 2>/dev/null | wc -l)"
+        wp_count="$(find "$repo_root/assets/wallpapers" -type f 2>/dev/null | wc -l)"
         echo -e "${GREEN}✓ Đã cập nhật toàn bộ ${wp_count} hình nền nghệ thuật vào $pictures_dir/wallpapers${NC}"
     fi
 
@@ -415,6 +439,16 @@ yusei_sync_local_runtime() {
     if [[ -f "$repo_root/uninstall.sh" ]]; then
         cp -f "$repo_root/uninstall.sh" "$local_share/uninstall.sh" 2>/dev/null || true
         chmod +x "$local_share/uninstall.sh" 2>/dev/null || true
+    fi
+
+    if [[ -f "$repo_root/update.sh" ]]; then
+        cp -f "$repo_root/update.sh" "$local_share/update.sh" 2>/dev/null || true
+        chmod +x "$local_share/update.sh" 2>/dev/null || true
+    fi
+
+    if [[ -f "$repo_root/assets/wallpapers/default.jpg" ]]; then
+        mkdir -p "$local_share/assets/wallpapers"
+        cp -f "$repo_root/assets/wallpapers/default.jpg" "$local_share/assets/wallpapers/default.jpg" 2>/dev/null || true
     fi
 
     if [[ -f "$repo_root/config/yusei-settings.desktop" ]]; then

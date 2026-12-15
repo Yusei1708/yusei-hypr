@@ -294,12 +294,15 @@ else
     echo -e "${GREEN}✓ Không có xung đột âm thanh PulseAudio.${NC}"
 fi
 
-# 2b. Triển khai swww (0.9.5) độc lập trong ~/.local/bin và loại bỏ awww/swww khỏi pacman DB
+# 2b. Triển khai swww (0.9.5) độc lập trong ~/.local/bin (atomic replace tránh ETXTBSY) và loại bỏ awww/swww khỏi pacman DB
 if [[ -x "$SCRIPT_DIR/bin/swww" && -x "$SCRIPT_DIR/bin/swww-daemon" ]]; then
     mkdir -p "$HOME/.local/bin"
-    cp -f "$SCRIPT_DIR/bin/swww" "$HOME/.local/bin/swww"
-    cp -f "$SCRIPT_DIR/bin/swww-daemon" "$HOME/.local/bin/swww-daemon"
-    chmod +x "$HOME/.local/bin/swww" "$HOME/.local/bin/swww-daemon"
+    for _b in swww swww-daemon; do
+        _tmp="$HOME/.local/bin/.tmp.${_b}.$$"
+        cp -f "$SCRIPT_DIR/bin/$_b" "$_tmp"
+        chmod +x "$_tmp"
+        mv -f "$_tmp" "$HOME/.local/bin/$_b"
+    done
 fi
 ensure_pacman_ignorepkg /etc/pacman.conf || echo -e "${YELLOW}⚠️ Không thể cập nhật IgnorePkg trong /etc/pacman.conf${NC}"
 if pacman -Q awww &> /dev/null; then

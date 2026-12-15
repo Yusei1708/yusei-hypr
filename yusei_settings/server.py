@@ -9,6 +9,7 @@ import json
 import mimetypes
 import os
 import subprocess
+import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -36,6 +37,19 @@ class RequestValidationError(Exception):
 
 
 class SettingsRequestHandler(BaseHTTPRequestHandler):
+    _shared_engines_lock = threading.Lock()
+    _shared_safety_engines: Dict[str, SafetyEngine] = {}
+
+    @classmethod
+    def _get_shared_safety_engine(cls, target_home: Optional[str]) -> SafetyEngine:
+        key = str(Path(target_home).resolve()) if target_home else str(Path(os.environ.get("HOME", str(Path.home()))).resolve())
+        with cls._shared_engines_lock:
+            engine = cls._shared_safety_engines.get(key)
+            if engine is None:
+                engine = SafetyEngine(target_home)
+                cls._shared_safety_engines[key] = engine
+            return engine
+
     def __init__(self, *args, workspace_root: Optional[str] = None, target_home: Optional[str] = None, **kwargs):
         self.workspace_root = str(Path(workspace_root).resolve()) if workspace_root else str(Path(__file__).resolve().parent.parent)
         self.target_home = str(Path(target_home).resolve()) if target_home else None
@@ -43,7 +57,7 @@ class SettingsRequestHandler(BaseHTTPRequestHandler):
 
         self.discovery = DiscoveryEngine(self.workspace_root, target_home=self.target_home)
         self.state_mgr = StateManager(self.target_home)
-        self.safety_engine = SafetyEngine(self.target_home)
+        self.safety_engine = self._get_shared_safety_engine(self.target_home)
         self.power_mgr = PowerManager(self.workspace_root, self.target_home)
         self.decorations_mgr = DecorationsManager(self.workspace_root, self.target_home)
 
