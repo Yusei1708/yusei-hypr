@@ -250,6 +250,24 @@ color: #F3F4F5;
 	animation: rec_pulse 1.2s ease-in-out infinite;
 }
 
+#custom-webcamrecord {
+	background: transparent;
+	margin: 0px;
+	padding: 0px;
+	min-width: 0px;
+}
+
+#custom-webcamrecord.recording {
+	color: #ff453a;
+	background: #0F1419;
+	border: 1px solid rgba(255, 69, 58, 0.65);
+	border-radius: 50px 50px;
+	margin: 5px;
+	padding: 2px 10px;
+	font-size: 13px;
+	animation: rec_pulse 1.2s ease-in-out infinite;
+}
+
 #pulseaudio {
 	color: #59C2FF;
 	background: #0F1419;
@@ -269,7 +287,8 @@ color: #F3F4F5;
 #custom-browser,
 #custom-file_manager,
 #custom-tty,
-#custom-settings {
+#custom-settings,
+#custom-camera {
 	border-radius: 50px 50px;
 	margin: 5px;
 	padding: 2px 15px;

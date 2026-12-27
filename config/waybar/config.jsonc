@@ -18,6 +18,7 @@
     ],
     "modules-right": [
         "custom/screenrecord",
+        "custom/webcamrecord",
         "pulseaudio",
         "backlight",
         "battery",
@@ -130,6 +131,16 @@
         "signal": 9,
         "tooltip": true,
         "on-click": "$HOME/.config/hypr/scripts/ScreenRecord.sh --toggle"
+    },
+
+    "custom/webcamrecord": {
+        "exec": "$HOME/.config/hypr/scripts/WebcamRecord.sh --waybar",
+        "return-type": "json",
+        "interval": 2,
+        "signal": 10,
+        "tooltip": true,
+        "on-click": "yusei-camera",
+        "on-click-right": "$HOME/.config/hypr/scripts/WebcamRecord.sh --stop"
     },
 
     "custom/notifications": {

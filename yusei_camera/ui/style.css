@@ -1,0 +1,214 @@
+/* Yusei Camera — Windows 11 Dark Studio Glass Theme (GTK4 + Libadwaita) */
+
+.camera-window {
+    background-color: #0b0d12;
+    color: #f4f6fb;
+}
+
+.camera-header {
+    background-color: #0b0d12;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: none;
+    min-height: 36px;
+}
+
+.camera-canvas {
+    background-color: #000000;
+}
+
+.glass-pill {
+    background-color: rgba(18, 20, 26, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 4px 8px;
+}
+
+.glass-panel {
+    background-color: rgba(16, 19, 25, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 18px;
+    padding: 12px 14px;
+}
+
+.topbar-btn {
+    background: transparent;
+    border: none;
+    border-radius: 999px;
+    color: rgba(244, 246, 251, 0.90);
+    padding: 6px 10px;
+    min-width: 34px;
+    min-height: 34px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.topbar-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.topbar-btn:checked,
+.topbar-btn.active {
+    background-color: rgba(89, 194, 255, 0.25);
+    color: #8be0ff;
+}
+
+.mode-btn {
+    background-color: rgba(18, 20, 26, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    color: rgba(244, 246, 251, 0.78);
+    min-width: 42px;
+    min-height: 42px;
+    padding: 0px;
+}
+
+.mode-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.mode-btn.active {
+    background-color: rgba(255, 255, 255, 0.92);
+    color: #0f1419;
+    border-color: #ffffff;
+}
+
+.shutter-outer {
+    background-color: rgba(0, 0, 0, 0.28);
+    border: 3px solid rgba(255, 255, 255, 0.96);
+    border-radius: 999px;
+    min-width: 72px;
+    min-height: 72px;
+    padding: 5px;
+    transition: all 140ms ease;
+}
+
+.shutter-outer:hover {
+    border-color: #8be0ff;
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.shutter-outer:active {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+.shutter-inner {
+    background-color: #ffffff;
+    border-radius: 999px;
+    min-width: 52px;
+    min-height: 52px;
+    color: #0f1419;
+    transition: all 140ms ease;
+}
+
+.shutter-inner.mode-video {
+    background-color: #ff3b30;
+    color: #ffffff;
+}
+
+.shutter-inner.mode-video.recording {
+    background-color: #ff3b30;
+    border-radius: 10px;
+    min-width: 30px;
+    min-height: 30px;
+    margin: 11px;
+}
+
+.shutter-inner.mode-document {
+    background-color: #59c2ff;
+    color: #0b0d12;
+}
+
+.aux-circle-btn {
+    background-color: rgba(18, 20, 26, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    color: #ffffff;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0px;
+}
+
+.aux-circle-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.gallery-thumb-btn {
+    background-color: rgba(18, 20, 26, 0.78);
+    border: 2px solid rgba(255, 255, 255, 0.42);
+    border-radius: 12px;
+    min-width: 52px;
+    min-height: 52px;
+    padding: 0px;
+}
+
+.gallery-thumb-btn:hover {
+    border-color: #ffffff;
+}
+
+.recording-pill {
+    background-color: rgba(18, 20, 26, 0.84);
+    border: 1px solid rgba(255, 59, 48, 0.55);
+    border-radius: 999px;
+    padding: 6px 14px;
+}
+
+.recording-dot {
+    color: #ff3b30;
+    font-size: 13px;
+}
+
+.recording-dot.paused {
+    color: #ffb84d;
+}
+
+.recording-time {
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 13px;
+    font-feature-settings: "tnum";
+}
+
+.pro-title {
+    color: #8be0ff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}
+
+.pro-label {
+    color: rgba(244, 246, 251, 0.86);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.pro-scale {
+    min-width: 170px;
+}
+
+.error-card {
+    background-color: rgba(18, 20, 26, 0.90);
+    border: 1px solid rgba(255, 89, 89, 0.45);
+    border-radius: 20px;
+    padding: 24px 28px;
+}
+
+.gallery-tile {
+    border-radius: 10px;
+    padding: 4px;
+}
+
+.gallery-tile-badge {
+    background-color: rgba(0, 0, 0, 0.72);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.mode-caption {
+    font-size: 10px;
+    font-weight: 600;
+    color: rgba(244, 246, 251, 0.85);
+}

@@ -54,6 +54,13 @@
 	"tooltip-format": "Left click: Quick Settings\nRight click: Yusei Settings GUI",
 },
 
+"custom/camera": {
+	"format": " ",
+	"on-click": "yusei-camera",
+	"tooltip": true,
+	"tooltip-format": "Camera (Yusei Camera)",
+},
+
 "custom/cycle_wall": {
 	"format": " ",
 	"on-click": "$HOME/.config/hypr/UserScripts/WallpaperSelect.sh",
@@ -294,6 +301,16 @@
 	"signal": 9,
 	"tooltip": true,
 	"on-click": "$HOME/.config/hypr/scripts/ScreenRecord.sh --toggle"
+},
+
+"custom/webcamrecord": {
+	"exec": "$HOME/.config/hypr/scripts/WebcamRecord.sh --waybar",
+	"return-type": "json",
+	"interval": 2,
+	"signal": 10,
+	"tooltip": true,
+	"on-click": "yusei-camera",
+	"on-click-right": "$HOME/.config/hypr/scripts/WebcamRecord.sh --stop"
 },
 
 "custom/arrow10": {

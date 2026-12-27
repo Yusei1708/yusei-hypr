@@ -430,6 +430,11 @@ yusei_sync_local_runtime() {
         cp -a "$repo_root/yusei_settings" "$local_share/" 2>/dev/null || true
     fi
 
+    if [[ -d "$repo_root/yusei_camera" ]]; then
+        rm -rf "$local_share/yusei_camera"
+        cp -a "$repo_root/yusei_camera" "$local_share/" 2>/dev/null || true
+    fi
+
     if [[ -d "$repo_root/scripts" ]]; then
         rm -rf "$local_share/scripts"
         cp -a "$repo_root/scripts" "$local_share/" 2>/dev/null || true
@@ -451,13 +456,19 @@ yusei_sync_local_runtime() {
         cp -f "$repo_root/assets/wallpapers/default.jpg" "$local_share/assets/wallpapers/default.jpg" 2>/dev/null || true
     fi
 
-    if [[ -f "$repo_root/config/yusei-settings.desktop" ]]; then
-        mkdir -p "$data_home/applications"
-        cp -f "$repo_root/config/yusei-settings.desktop" "$data_home/applications/"
+    local desktop_updated=false
+    for desktop_name in yusei-settings.desktop yusei-camera.desktop; do
+        if [[ -f "$repo_root/config/$desktop_name" ]]; then
+            mkdir -p "$data_home/applications"
+            cp -f "$repo_root/config/$desktop_name" "$data_home/applications/"
+            desktop_updated=true
+        fi
+    done
+    if [[ "$desktop_updated" = "true" ]]; then
         update-desktop-database "$data_home/applications" 2>/dev/null || true
     fi
 
-    echo -e "${GREEN}✓ Đã đồng bộ swww (0.9.5), bin/, scripts/, yusei_settings & uninstall.sh vào ~/.local${NC}"
+    echo -e "${GREEN}✓ Đã đồng bộ swww (0.9.5), bin/, scripts/, yusei_settings, yusei_camera & uninstall.sh vào ~/.local${NC}"
 }
 
 if [[ "${YUSEI_CONFIG_SYNC_LIB_ONLY:-0}" = "1" ]]; then

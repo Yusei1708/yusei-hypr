@@ -704,6 +704,7 @@ cleanup_user_artifacts() {
         "theme-engine.sh"
         "power-optimizer"
         "yusei-settings"
+        "yusei-camera"
     )
 
     local name
@@ -751,15 +752,21 @@ cleanup_user_artifacts() {
         shopt -u nullglob
     fi
 
-    local desktop_file="$APPS_DIR/yusei-settings.desktop"
-    if [[ -e "$desktop_file" || -L "$desktop_file" ]]; then
-        if [ "$DRY_RUN" = "true" ]; then
-            echo -e "${YELLOW}[DRY-RUN] Sẽ xóa desktop entry: ${desktop_file}${NC}"
-        else
-            rm -f "$desktop_file"
-            update-desktop-database "$APPS_DIR" 2>/dev/null || true
-            echo -e "${GREEN}✓ Đã xóa desktop entry: ${desktop_file}${NC}"
+    local desktop_removed=false
+    for desktop_name in yusei-settings.desktop yusei-camera.desktop; do
+        local desktop_file="$APPS_DIR/$desktop_name"
+        if [[ -e "$desktop_file" || -L "$desktop_file" ]]; then
+            if [ "$DRY_RUN" = "true" ]; then
+                echo -e "${YELLOW}[DRY-RUN] Sẽ xóa desktop entry: ${desktop_file}${NC}"
+            else
+                rm -f "$desktop_file"
+                desktop_removed=true
+                echo -e "${GREEN}✓ Đã xóa desktop entry: ${desktop_file}${NC}"
+            fi
         fi
+    done
+    if [ "$desktop_removed" = "true" ]; then
+        update-desktop-database "$APPS_DIR" 2>/dev/null || true
     fi
 
     cleanup_shell_hooks

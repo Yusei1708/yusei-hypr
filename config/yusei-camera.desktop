@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Camera
+Name[vi]=Máy Ảnh (Camera)
+Comment=Native GTK4 Camera & Video Recorder for yusei-hypr
+Comment[vi]=Ứng dụng chụp ảnh, quay video và quét tài liệu cho yusei-hypr
+Exec=yusei-camera
+Icon=camera-photo
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Recorder;
+Keywords=webcam;photo;video;record;máy ảnh;chụp ảnh;quay phim;
+StartupWMClass=dev.yusei.Camera
+StartupNotify=true

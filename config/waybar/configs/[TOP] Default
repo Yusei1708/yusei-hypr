@@ -46,6 +46,7 @@
 
 "modules-right": [
 	"custom/screenrecord",
+	"custom/webcamrecord",
 	"tray",
 	"network#speed",
 	"custom/separator#dot-line",

@@ -113,6 +113,9 @@ end
 -- Placed AFTER per-tag opacity rules so browser PiP keeps its dedicated opacity
 hl.window_rule({ name = "Picture-in-Picture", match = { title = "^(Picture-in-Picture)$" }, float = true, move = "72% 7%", opacity = "0.95 override 0.75 override", pin = true, keep_aspect_ratio = true, size = "(monitor_w*0.3) (monitor_h*0.3)" })
 
+-- Native Yusei Camera studio window (floating centered, always 100% opaque & sharp)
+hl.window_rule({ name = "Yusei-Camera", match = { class = "^(dev\\.yusei\\.Camera)$" }, float = true, center = true, size = "(monitor_w*0.68) (monitor_h*0.72)", no_blur = true, opacity = "1.0 override 1.0 override 1.0 override" })
+
 -- Native slide-top animation for dropterm (prevents close ghost-border artifact)
 hl.window_rule({ match = { class = "^(kitty-dropterm)$" }, float = true, animation = "slide top" })
 
