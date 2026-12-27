@@ -89,10 +89,15 @@ yusei-hypr/
 │   ├── swww / swww-daemon          # Bundled standalone swww 0.9.5 binaries
 │   ├── theme-engine.sh             # Dynamic Material You theming CLI wrapper
 │   ├── waybar                      # Scoped LD_PRELOAD Waybar 0.57+ Lua IPC wrapper
+│   ├── yusei-camera                # Native GTK4 Camera & Video Recorder launcher
 │   └── yusei-settings              # GTK4 / Web / CLI Control Center launcher
 ├── lib/
 │   ├── rofi-no-text-input.c        # Wayland registry filter shim (hides zwp_text_input_manager_v3 for rofi)
 │   └── waybar-hyprland-compat.c    # Waybar IPC compatibility bridge for Hyprland 0.57+
+├── yusei_camera/                   # Native GTK4/Libadwaita Camera App (Windows 11 style)
+│   ├── cli.py                      # Single-instance launcher (dev.yusei.Camera)
+│   ├── core/                       # FFmpeg dual-output pipeline, V4L2/PipeWire, OCR, Gallery
+│   └── ui/                         # Dark studio viewfinder, Pro Mode, Gallery & Settings dialogs
 ├── yusei_settings/                 # GTK4/Libadwaita + Web Control Center (Python)
 │   ├── cli.py                      # Launcher (--gui, --web, --list) & workspace resolver
 │   ├── server.py                   # Local HTTP API (/api/keybinds, /api/system/*, /api/power/*)
@@ -111,17 +116,6 @@ yusei-hypr/
 │   ├── rollback.sh                 # 1-command snapshot restore engine
 │   ├── setup-{nvidia,sddm,services}.sh
 │   └── theme-engine.sh             # Wallust / PIL Material You generator & reloader
-├── tests/                          # 10 automated regression test suites
-│   ├── run-all-tests.sh            # Master E2E test runner (10/10 suites)
-│   ├── test_syntax.sh              # bash -n, jq JSON/JSONC, py_compile, luac -p, gcc -fsyntax-only
-│   ├── test_docs_and_licensing.sh  # GPL-3.0 licensing & documentation parity checks
-│   ├── test_config_isolation.sh    # userprefs, fcitx5 preservation & atomic .so deploy tests
-│   ├── test_hardware_detect.sh     # Hardware detection & NVIDIA flag injection tests
-│   ├── test_management_scripts.sh  # update.sh, uninstall.sh & rollback.sh tests
-│   ├── test_power_optimizer.sh     # Power profiles, sysfs EPP, daemon PID & refresh tests
-│   ├── test_dpms_idle.sh           # DPMS, hyprlock, wlogout, notify-send & Lua config tests
-│   ├── test_rofi_input.sh          # Rofi Wayland shim C harness, LD_PRELOAD strip & Fcitx5 defaults
-│   └── test_hyprsunset.sh          # Night Light state & verification tests
 └── config/
     ├── fcitx5/                     # Default config (ShareInputState=All), profile & conf/unikey.conf
     ├── hypr/
@@ -132,7 +126,7 @@ yusei-hypr/
     │   ├── hypridle.conf           # Idle dim → lock → DPMS off → suspend
     │   ├── hyprlock.conf           # Hardened lockscreen (no grace, $PAMFAIL, battery status)
     │   ├── animations/             # 17 animation preset files
-    │   ├── scripts/                # 70 operational scripts (incl. Weather.py, DpmsControl.sh, OcrGrab.sh, ScreenRecord.sh)
+    │   ├── scripts/                # 70 operational scripts (incl. Weather.py, DpmsControl.sh, OcrGrab.sh, ScreenRecord.sh, WebcamRecord.sh)
     │   ├── UserConfigs/            # Optional JaKooLit-style user overrides
     │   └── UserScripts/            # User scripts (incl. Weather.py compatibility shim)
     ├── quickshell/overview/        # Interactive workspace overview (Hyprland Lua dispatchers)
@@ -326,12 +320,11 @@ Default modifier: `$mainMod = SUPER`. Workspace number binds use hardware keycod
 
 ---
 
-## ✅ Verification & Testing
+## ✅ System Verification
 
-Run the full automated regression suite (`10` suites covering syntax, docs/licensing, config isolation, hardware detect, management scripts, power optimizer, DPMS/idle, Rofi Wayland shim + Fcitx5, Hyprsunset, and `yusei_settings` unit tests) plus the live system verifier:
+Run the 18-point live system & hardware health verifier:
 
 ```bash
-./tests/run-all-tests.sh      # Master E2E runner (10/10 suites)
 ./scripts/05-verify.sh --soft # 18-point live system diagnostics
 ```
 
