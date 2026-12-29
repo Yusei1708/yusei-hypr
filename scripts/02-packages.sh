@@ -121,30 +121,41 @@ YUSEI_BASE_PACKAGES=(
     hypridle
     hyprlock
     xdg-desktop-portal-hyprland
+    xdg-desktop-portal-gtk
     xdg-desktop-portal
-    polkit-gnome
+    xdg-utils
+    xdg-user-dirs
+    desktop-file-utils
+    hyprpolkitagent
 
     # Desktop Components (End-4 Material UI)
     # Lưu ý: swww KHÔNG đăng ký vào pacman DB để tránh Arch ép thay bằng extra/awww (Replaces: swww);
     # swww (0.9.5) được triển khai độc lập vào ~/.local/bin/, chỉ cần thư viện runtime lz4.
     lz4
     waybar
-    rofi-wayland
+    rofi
     swaync
     kitty
     wallust
     qt5ct
     qt6ct
+    qt5-wayland
+    qt6-wayland
+    gtk4
+    libadwaita
     kvantum
 
     # Fonts & Icons & Cursors (Aesthetics Parity)
     ttf-jetbrains-mono-nerd
     otf-font-awesome
+    noto-fonts
     noto-fonts-emoji
     bibata-cursor-theme
     papirus-icon-theme
 
-    # Audio & Media (PipeWire Stack)
+    # Audio & Media (PipeWire Stack + Intel/AMD SOF firmware)
+    sof-firmware
+    sound-theme-freedesktop
     pipewire
     wireplumber
     pipewire-audio
@@ -154,6 +165,9 @@ YUSEI_BASE_PACKAGES=(
     pavucontrol
     pamixer
     playerctl
+    mpv
+    mpv-mpris
+    yt-dlp
 
     # Bluetooth & Network Stack
     bluez
@@ -166,7 +180,9 @@ YUSEI_BASE_PACKAGES=(
     tumbler
     ffmpegthumbnailer
     thunar-archive-plugin
+    thunar-volman
     gvfs
+    gvfs-mtp
     xarchiver
 
     # System Controls & Utilities
@@ -181,17 +197,30 @@ YUSEI_BASE_PACKAGES=(
     curl
     libnotify
     imagemagick
-    mpv
     pacman-contrib
     yad
     hyprpicker
     hyprsunset
     wf-recorder
+    ffmpeg
+    v4l-utils
+    psmisc
     tesseract
     tesseract-data-eng
+    tesseract-data-vie
+    libqalculate
+    nwg-look
+    nwg-displays
+    zsh
+    zsh-completions
+    loupe
+    mousepad
+    gnome-system-monitor
+    zram-generator
 
-    # Python runtime dependencies (yusei_settings GTK/Web & PIL theme extraction)
+    # Python runtime dependencies (yusei_settings, yusei_camera GTK4/Cairo/PIL)
     python-gobject
+    python-cairo
     python-pillow
     python-requests
 
@@ -243,6 +272,10 @@ fi
 
 # Nạp thông tin phần cứng đã quét
 HAS_NVIDIA="false"
+NVIDIA_DRIVER_BRANCH="open"
+HAS_INTEL_GPU="false"
+HAS_AMD_GPU="false"
+CPU_UCODE_PKG=""
 IS_LAPTOP="false"
 KERNEL_PKG="linux"
 KERNEL_HEADERS_PKG="linux-headers"
@@ -319,15 +352,50 @@ fi
 # 3. Danh sách các gói cần thiết chuẩn hóa tương đương JaKooLit
 PACKAGES=("${YUSEI_BASE_PACKAGES[@]}")
 
-# Thêm driver và kernel headers nếu có card NVIDIA
-if [ "$HAS_NVIDIA" = "true" ]; then
-    echo -e "${BLUE}:: Bổ sung gói Driver NVIDIA và Kernel Headers: ${KERNEL_HEADERS_PKG}...${NC}"
+# Bổ sung CPU microcode nếu xác định được nhà sản xuất CPU
+if [ -n "$CPU_UCODE_PKG" ]; then
+    echo -e "${BLUE}:: Bổ sung CPU microcode: ${CPU_UCODE_PKG}...${NC}"
+    PACKAGES+=("$CPU_UCODE_PKG")
+fi
+
+# Bổ sung driver đồ họa tích hợp Intel / AMD
+if [ "$HAS_INTEL_GPU" = "true" ]; then
+    echo -e "${BLUE}:: Bổ sung driver tăng tốc GPU Intel (mesa, vulkan-intel, intel-media-driver)...${NC}"
     PACKAGES+=(
-        "$KERNEL_HEADERS_PKG"
-        nvidia-dkms
-        nvidia-utils
-        libva-nvidia-driver
+        mesa
+        vulkan-intel
+        intel-media-driver
     )
+fi
+
+if [ "$HAS_AMD_GPU" = "true" ]; then
+    echo -e "${BLUE}:: Bổ sung driver tăng tốc GPU AMD (mesa, vulkan-radeon)...${NC}"
+    PACKAGES+=(
+        mesa
+        vulkan-radeon
+    )
+fi
+
+# Thêm driver và kernel headers nếu có card NVIDIA (phân nhánh 580xx cho Maxwell/Pascal/Volta vs open cho Turing+)
+if [ "$HAS_NVIDIA" = "true" ]; then
+    if pacman -Q nvidia-580xx-dkms &>/dev/null || [ "$NVIDIA_DRIVER_BRANCH" = "580xx" ]; then
+        echo -e "${BLUE}:: Bổ sung gói Driver NVIDIA Legacy 580xx và Kernel Headers: ${KERNEL_HEADERS_PKG}...${NC}"
+        PACKAGES+=(
+            "$KERNEL_HEADERS_PKG"
+            nvidia-580xx-dkms
+            nvidia-580xx-utils
+            nvidia-580xx-settings
+            libva-nvidia-driver
+        )
+    else
+        echo -e "${BLUE}:: Bổ sung gói Driver NVIDIA Open DKMS và Kernel Headers: ${KERNEL_HEADERS_PKG}...${NC}"
+        PACKAGES+=(
+            "$KERNEL_HEADERS_PKG"
+            nvidia-open-dkms
+            nvidia-utils
+            libva-nvidia-driver
+        )
+    fi
 fi
 
 # Thêm tiện ích quản lý phần cứng ASUS ROG nếu phát hiện máy ASUS ROG
@@ -348,9 +416,15 @@ if [ "$IS_LAPTOP" = "true" ]; then
     )
 fi
 
-# 4. Lọc ra các gói chưa cài đặt để cài bổ sung
+# 4. Khử trùng lặp và lọc ra các gói chưa cài đặt để cài bổ sung
+declare -A _SEEN_PKGS=()
 TO_INSTALL=()
 for pkg in "${PACKAGES[@]}"; do
+    [ -z "$pkg" ] && continue
+    if [ -n "${_SEEN_PKGS[$pkg]:-}" ]; then
+        continue
+    fi
+    _SEEN_PKGS["$pkg"]=1
     if ! pacman -Qi "$pkg" &> /dev/null; then
         TO_INSTALL+=("$pkg")
     fi

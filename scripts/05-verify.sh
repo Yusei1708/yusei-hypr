@@ -34,6 +34,9 @@ fi
 
 # Nạp thông tin phần cứng đã quét
 HAS_NVIDIA="false"
+NVIDIA_DRIVER_BRANCH=""
+HAS_INTEL_GPU="false"
+HAS_AMD_GPU="false"
 IS_LAPTOP="false"
 KERNEL_HEADERS_PKG=""
 IS_ASUS_ROG="false"
@@ -42,13 +45,21 @@ if [ -f /tmp/yusei-hypr/detected.env ]; then
     # shellcheck disable=SC1091
     . /tmp/yusei-hypr/detected.env
 elif [ -x "$SCRIPT_DIR/hardware-detect.sh" ] && command -v python3 &>/dev/null; then
-    eval "$("$SCRIPT_DIR/hardware-detect.sh" --json 2>/dev/null | python3 -c '
+    eval "$("$SCRIPT_DIR/hardware-detect.sh" --json --dry-run 2>/dev/null | python3 -c '
 import json, shlex, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-for k, env_k in [("has_nvidia", "HAS_NVIDIA"), ("is_laptop", "IS_LAPTOP"), ("kernel_headers_pkg", "KERNEL_HEADERS_PKG"), ("is_asus_rog", "IS_ASUS_ROG")]:
+for k, env_k in [
+    ("has_nvidia", "HAS_NVIDIA"),
+    ("nvidia_driver_branch", "NVIDIA_DRIVER_BRANCH"),
+    ("has_intel_gpu", "HAS_INTEL_GPU"),
+    ("has_amd_gpu", "HAS_AMD_GPU"),
+    ("is_laptop", "IS_LAPTOP"),
+    ("kernel_headers_pkg", "KERNEL_HEADERS_PKG"),
+    ("is_asus_rog", "IS_ASUS_ROG"),
+]:
     v = d.get(k, "")
     if isinstance(v, bool):
         v = "true" if v else "false"
@@ -93,7 +104,7 @@ echo -e " ----------------------------------------------------------------------
 # 1. Kiểm tra Đồ họa (GPU & Drivers)
 if [ "$HAS_NVIDIA" = "true" ]; then
     NVIDIA_PKG_FOUND=""
-    for pkg in nvidia-open-dkms nvidia-open nvidia-dkms nvidia; do
+    for pkg in nvidia-580xx-dkms nvidia-open-dkms nvidia-open nvidia-dkms nvidia-lts nvidia; do
         if pacman -Qi "$pkg" &>/dev/null; then
             NVIDIA_PKG_FOUND="$pkg"
             break
@@ -103,7 +114,7 @@ if [ "$HAS_NVIDIA" = "true" ]; then
     if [ -n "$NVIDIA_PKG_FOUND" ]; then
         report_item "Card Đồ Họa (GPU)" "Driver NVIDIA" "OK" "$NVIDIA_PKG_FOUND đã được cài đặt"
     else
-        report_item "Card Đồ Họa (GPU)" "Driver NVIDIA" "FAIL" "Chưa cài đặt gói driver NVIDIA (nvidia-open-dkms/nvidia-dkms)"
+        report_item "Card Đồ Họa (GPU)" "Driver NVIDIA" "FAIL" "Chưa cài đặt gói driver NVIDIA (nvidia-580xx-dkms/nvidia-open-dkms)"
     fi
 
     if lsmod 2>/dev/null | grep -q "nvidia"; then
@@ -117,7 +128,21 @@ if [ "$HAS_NVIDIA" = "true" ]; then
     else
         report_item "Card Đồ Họa (GPU)" "Modprobe DRM Modeset" "WARN" "Chưa có /etc/modprobe.d/nvidia.conf"
     fi
-else
+fi
+
+if [ "$HAS_INTEL_GPU" = "true" ]; then
+    MISSING_INTEL=()
+    for pkg in intel-media-driver vulkan-intel; do
+        pacman -Qi "$pkg" &>/dev/null || MISSING_INTEL+=("$pkg")
+    done
+    if [ ${#MISSING_INTEL[@]} -eq 0 ]; then
+        report_item "Card Đồ Họa (GPU)" "Intel GPU Acceleration" "OK" "Đã cài intel-media-driver & vulkan-intel"
+    else
+        report_item "Card Đồ Họa (GPU)" "Intel GPU Acceleration" "WARN" "Thiếu: ${MISSING_INTEL[*]} (chạy ./scripts/02-packages.sh)"
+    fi
+fi
+
+if [ "$HAS_NVIDIA" != "true" ] && [ "$HAS_INTEL_GPU" != "true" ]; then
     report_item "Card Đồ Họa (GPU)" "Intel / AMD GPU" "OK" "Tương thích tốt Native Wayland"
 fi
 
@@ -136,6 +161,14 @@ elif pacman -Qi wireplumber &>/dev/null; then
     report_item "Hệ thống Âm thanh" "WirePlumber Session" "WARN" "Đã cài đặt (sẽ tự chạy khi đăng nhập Hyprland)"
 else
     report_item "Hệ thống Âm thanh" "WirePlumber Session" "FAIL" "Thiếu gói wireplumber"
+fi
+
+if [ "$IS_LAPTOP" = "true" ] || [ "$HAS_INTEL_GPU" = "true" ]; then
+    if pacman -Qi sof-firmware &>/dev/null; then
+        report_item "Hệ thống Âm thanh" "SOF Audio Firmware" "OK" "sof-firmware đã được cài đặt"
+    else
+        report_item "Hệ thống Âm thanh" "SOF Audio Firmware" "WARN" "Thiếu sof-firmware (có thể gây lỗi Dummy Output mất loa/mic trên laptop Intel/AMD)"
+    fi
 fi
 
 # 3. Kiểm tra Bluetooth
@@ -302,13 +335,16 @@ else
 fi
 
 MISSING_RUNTIME_TOOLS=()
-for tool_pkg in hyprpicker wf-recorder tesseract socat; do
-    if ! command -v "$tool_pkg" &>/dev/null && ! pacman -Qi "$tool_pkg" &>/dev/null; then
+for tool_pkg in hyprpicker wf-recorder tesseract tesseract-data-vie socat libqalculate ffmpeg v4l-utils nwg-look nwg-displays qt5-wayland; do
+    if ! pacman -Qi "$tool_pkg" &>/dev/null; then
         MISSING_RUNTIME_TOOLS+=("$tool_pkg")
     fi
 done
+if ! command -v yusei-camera >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/yusei-camera" ]; then
+    MISSING_RUNTIME_TOOLS+=("yusei-camera")
+fi
 if [ ${#MISSING_RUNTIME_TOOLS[@]} -eq 0 ]; then
-    report_item "Tiện ích Desktop" "Công cụ bổ trợ" "OK" "Đã có hyprpicker, wf-recorder, tesseract, socat"
+    report_item "Tiện ích Desktop" "Công cụ bổ trợ" "OK" "Đầy đủ công cụ (OCR eng+vie, qalc, ffmpeg, v4l-utils, nwg-look/displays, qt5-wayland, yusei-camera)"
 else
     report_item "Tiện ích Desktop" "Công cụ bổ trợ" "WARN" "Thiếu: ${MISSING_RUNTIME_TOOLS[*]} (chạy ./scripts/02-packages.sh để cài)"
 fi

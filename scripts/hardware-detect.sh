@@ -162,25 +162,128 @@ fi
 KERNEL_HEADERS_PKG="${KERNEL_PKG}-headers"
 
 # ------------------------------------------------------------------------------
-# 3. GPU Detection (NVIDIA / Integrated / AMD)
+# 2b. CPU Vendor & Microcode Detection
 # ------------------------------------------------------------------------------
-# Detects dedicated NVIDIA GPUs via lspci or sysfs PCI vendor ID (0x10de).
-# When detected, triggers dkms kernel driver recommendations and exports
-# optimal Wayland compositor environment variables (GBM_BACKEND, LIBVA).
+CPU_VENDOR="Unknown"
+CPU_UCODE_PKG=""
+if [ -r /proc/cpuinfo ]; then
+    RAW_VENDOR="$(awk -F: '/^vendor_id[[:space:]]*:/{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}' /proc/cpuinfo 2>/dev/null || true)"
+    case "$RAW_VENDOR" in
+        GenuineIntel)
+            CPU_VENDOR="GenuineIntel"
+            CPU_UCODE_PKG="intel-ucode"
+            ;;
+        AuthenticAMD)
+            CPU_VENDOR="AuthenticAMD"
+            CPU_UCODE_PKG="amd-ucode"
+            ;;
+        *)
+            [ -n "$RAW_VENDOR" ] && CPU_VENDOR="$RAW_VENDOR"
+            ;;
+    esac
+fi
+
+# ------------------------------------------------------------------------------
+# 3. GPU Detection (NVIDIA / Intel / AMD) & NVIDIA Driver Branch Selection
+# ------------------------------------------------------------------------------
+# Detects dedicated NVIDIA GPUs and integrated Intel/AMD GPUs via lspci or
+# sysfs PCI display class (0x03*). For NVIDIA GPUs, selects legacy 580xx DKMS
+# for Maxwell/Pascal/Volta (unsupported by nvidia-open-dkms) and open DKMS for
+# Turing+ GPUs, while preserving an already-installed NVIDIA DKMS branch.
+detect_nvidia_driver_branch() {
+    local model="${1:-}"
+    local check_installed="${2:-true}"
+
+    if [ "$check_installed" = "true" ] && command -v pacman >/dev/null 2>&1; then
+        if pacman -Q nvidia-580xx-dkms &>/dev/null; then
+            echo "580xx"
+            return 0
+        elif pacman -Q nvidia-open-dkms &>/dev/null || pacman -Q nvidia-open &>/dev/null; then
+            echo "open"
+            return 0
+        fi
+    fi
+
+    if echo "$model" | grep -iqE 'GM10[0-9]|GM20[0-9]|GP10[0-9]|GV100|GTX[[:space:]]*7(45|50)|GTX[[:space:]]*8[56]0M|GTX[[:space:]]*9[0-9]{2}|GTX[[:space:]]*10[0-9]{2}|GT[[:space:]]*1030|MX1[135]0|MX2[35]0|MX3[35]0|Quadro[[:space:]]*[MP][0-9]{3,4}|TITAN[[:space:]]*(X|Xp|V)\b'; then
+        echo "580xx"
+    else
+        echo "open"
+    fi
+}
+
 HAS_NVIDIA=false
+HAS_INTEL_GPU=false
+HAS_AMD_GPU=false
 NVIDIA_MODEL=""
+NVIDIA_DRIVER_BRANCH="none"
+NVIDIA_PACKAGES=()
+INTEL_GPU_PACKAGES=()
+AMD_GPU_PACKAGES=()
 
 SYSFS_PCI_DIR="${SYSFS_PCI_DIR:-/sys/bus/pci/devices}"
 LSPCI_OUTPUT="$(lspci 2>/dev/null | grep -iE 'vga|3d|display' || true)"
-if echo "$LSPCI_OUTPUT" | grep -iq "nvidia"; then
-    HAS_NVIDIA=true
-    NVIDIA_MODEL="$(echo "$LSPCI_OUTPUT" | grep -i "nvidia" | head -n 1 | sed -E 's/^[0-9a-f:.]+ (VGA compatible controller|3D controller|Display controller): //' | tr -d '"\n')"
-    if [ -z "$NVIDIA_MODEL" ]; then
-        NVIDIA_MODEL="NVIDIA Corporation (Generic)"
+
+if [ -n "$LSPCI_OUTPUT" ]; then
+    if echo "$LSPCI_OUTPUT" | grep -iq "nvidia"; then
+        HAS_NVIDIA=true
+        NVIDIA_MODEL="$(echo "$LSPCI_OUTPUT" | grep -i "nvidia" | head -n 1 | sed -E 's/^[0-9a-f:.]+ (VGA compatible controller|3D controller|Display controller): //' | tr -d '"\n')"
+        if [ -z "$NVIDIA_MODEL" ]; then
+            NVIDIA_MODEL="NVIDIA Corporation (Generic)"
+        fi
     fi
-elif { ! command -v lspci >/dev/null 2>&1 || [ -z "$LSPCI_OUTPUT" ]; } && grep -qi "0x10de" "$SYSFS_PCI_DIR"/*/vendor /dev/null 2>/dev/null; then
-    HAS_NVIDIA=true
-    NVIDIA_MODEL="NVIDIA Corporation (PCI Vendor 0x10de)"
+    if echo "$LSPCI_OUTPUT" | grep -iqE '\bintel\b'; then
+        HAS_INTEL_GPU=true
+    fi
+    if echo "$LSPCI_OUTPUT" | grep -iqE '\b(amd|ati|radeon|advanced micro devices)\b'; then
+        HAS_AMD_GPU=true
+    fi
+else
+    for dev_dir in "$SYSFS_PCI_DIR"/*; do
+        [ -d "$dev_dir" ] || continue
+        pci_class="$(cat "$dev_dir/class" 2>/dev/null || true)"
+        [[ "$pci_class" == 0x03* ]] || continue
+        pci_vendor="$(cat "$dev_dir/vendor" 2>/dev/null || true)"
+        case "${pci_vendor,,}" in
+            0x10de)
+                HAS_NVIDIA=true
+                [ -z "$NVIDIA_MODEL" ] && NVIDIA_MODEL="NVIDIA Corporation (PCI Vendor 0x10de)"
+                ;;
+            0x8086)
+                HAS_INTEL_GPU=true
+                ;;
+            0x1002)
+                HAS_AMD_GPU=true
+                ;;
+        esac
+    done
+fi
+
+if [ "$HAS_NVIDIA" = "true" ]; then
+    NVIDIA_DRIVER_BRANCH="$(detect_nvidia_driver_branch "$NVIDIA_MODEL" "true")"
+    if [ "$NVIDIA_DRIVER_BRANCH" = "580xx" ]; then
+        NVIDIA_PACKAGES=(
+            "$KERNEL_HEADERS_PKG"
+            "nvidia-580xx-dkms"
+            "nvidia-580xx-utils"
+            "nvidia-580xx-settings"
+            "libva-nvidia-driver"
+        )
+    else
+        NVIDIA_PACKAGES=(
+            "$KERNEL_HEADERS_PKG"
+            "nvidia-open-dkms"
+            "nvidia-utils"
+            "libva-nvidia-driver"
+        )
+    fi
+fi
+
+if [ "$HAS_INTEL_GPU" = "true" ]; then
+    INTEL_GPU_PACKAGES=("mesa" "vulkan-intel" "intel-media-driver")
+fi
+
+if [ "$HAS_AMD_GPU" = "true" ]; then
+    AMD_GPU_PACKAGES=("mesa" "vulkan-radeon")
 fi
 
 # ------------------------------------------------------------------------------
@@ -230,34 +333,46 @@ fi
 # ------------------------------------------------------------------------------
 # Output Formats: JSON vs Human-Readable Terminal
 # ------------------------------------------------------------------------------
-if [ "$OUTPUT_JSON" = "true" ]; then
-    PULSE_JSON="["
-    first=true
-    for p in "${PULSE_CONFLICTS[@]}"; do
+_to_json_array() {
+    local out="["
+    local first=true
+    local item
+    for item in "$@"; do
+        [ -z "$item" ] && continue
         if [ "$first" = true ]; then
-            PULSE_JSON="${PULSE_JSON}\"$p\""
+            out="${out}\"$item\""
             first=false
         else
-            PULSE_JSON="${PULSE_JSON}, \"$p\""
+            out="${out}, \"$item\""
         fi
     done
-    PULSE_JSON="${PULSE_JSON}]"
+    out="${out}]"
+    printf '%s' "$out"
+}
+
+if [ "$OUTPUT_JSON" = "true" ]; then
+    PULSE_JSON="$(_to_json_array ${PULSE_CONFLICTS[@]+"${PULSE_CONFLICTS[@]}"})"
+    NVIDIA_PKGS_JSON="$(_to_json_array ${NVIDIA_PACKAGES[@]+"${NVIDIA_PACKAGES[@]}"})"
+    INTEL_PKGS_JSON="$(_to_json_array ${INTEL_GPU_PACKAGES[@]+"${INTEL_GPU_PACKAGES[@]}"})"
+    AMD_PKGS_JSON="$(_to_json_array ${AMD_GPU_PACKAGES[@]+"${AMD_GPU_PACKAGES[@]}"})"
 
     cat <<EOF
 {
   "os": "$OS_NAME",
   "is_arch": $IS_ARCH,
+  "cpu_vendor": "$CPU_VENDOR",
+  "cpu_ucode_pkg": "$CPU_UCODE_PKG",
   "kernel": "$KERNEL_RELEASE",
   "kernel_pkg": "$KERNEL_PKG",
   "kernel_headers_pkg": "$KERNEL_HEADERS_PKG",
   "has_nvidia": $HAS_NVIDIA,
   "nvidia_model": "$NVIDIA_MODEL",
-  "nvidia_packages": [
-    "$KERNEL_HEADERS_PKG",
-    "nvidia-dkms",
-    "nvidia-utils",
-    "libva-nvidia-driver"
-  ],
+  "nvidia_driver_branch": "$NVIDIA_DRIVER_BRANCH",
+  "nvidia_packages": $NVIDIA_PKGS_JSON,
+  "has_intel_gpu": $HAS_INTEL_GPU,
+  "intel_gpu_packages": $INTEL_PKGS_JSON,
+  "has_amd_gpu": $HAS_AMD_GPU,
+  "amd_gpu_packages": $AMD_PKGS_JSON,
   "is_laptop": $IS_LAPTOP,
   "laptop_packages": [
     "brightnessctl",
@@ -275,14 +390,22 @@ else
     echo -e "${CYAN}${BOLD}   🖥️  yusei-hypr: HỆ THỐNG NHẬN DIỆN PHẦN CỨNG & CẤU HÌNH HỆ THỐNG              ${NC}"
     echo -e "${CYAN}${BOLD}================================================================================${NC}"
     echo -e " ${BOLD}Hệ điều hành:${NC}       ${OS_NAME} $([ "$IS_ARCH" = "true" ] && echo -e "${GREEN}(Arch Linux Compatible)${NC}" || echo -e "${YELLOW}(Non-Arch Warning)${NC}")"
+    echo -e " ${BOLD}CPU / Microcode:${NC}    ${CPU_VENDOR} (${GREEN}${CPU_UCODE_PKG:-none}${NC})"
     echo -e " ${BOLD}Kernel Linux:${NC}       ${KERNEL_RELEASE} (${GREEN}${KERNEL_PKG}${NC})"
     echo -e " ${BOLD}Kernel Headers:${NC}     ${GREEN}${KERNEL_HEADERS_PKG}${NC}"
 
     if [ "$HAS_NVIDIA" = "true" ]; then
-        echo -e " ${BOLD}Đồ họa (GPU):${NC}        ${GREEN}NVIDIA Detected${NC} [${NVIDIA_MODEL}]"
-        echo -e "                     ${YELLOW}↳ Gói yêu cầu: ${KERNEL_HEADERS_PKG}, nvidia-dkms, nvidia-utils, libva-nvidia-driver${NC}"
-    else
-        echo -e " ${BOLD}Đồ họa (GPU):${NC}        ${GREEN}Intel / AMD Radeon (Native Wayland Driver)${NC}"
+        echo -e " ${BOLD}Đồ họa (NVIDIA):${NC}    ${GREEN}NVIDIA Detected${NC} [${NVIDIA_MODEL}] (branch: ${BOLD}${NVIDIA_DRIVER_BRANCH}${NC})"
+        echo -e "                     ${YELLOW}↳ Gói yêu cầu: ${NVIDIA_PACKAGES[*]}${NC}"
+    fi
+    if [ "$HAS_INTEL_GPU" = "true" ]; then
+        echo -e " ${BOLD}Đồ họa (Intel):${NC}     ${GREEN}Intel GPU Detected${NC} (${INTEL_GPU_PACKAGES[*]})"
+    fi
+    if [ "$HAS_AMD_GPU" = "true" ]; then
+        echo -e " ${BOLD}Đồ họa (AMD):${NC}       ${GREEN}AMD GPU Detected${NC} (${AMD_GPU_PACKAGES[*]})"
+    fi
+    if [ "$HAS_NVIDIA" = "false" ] && [ "$HAS_INTEL_GPU" = "false" ] && [ "$HAS_AMD_GPU" = "false" ]; then
+        echo -e " ${BOLD}Đồ họa (GPU):${NC}        ${GREEN}Native Wayland Driver (Generic)${NC}"
     fi
 
     if [ "$IS_LAPTOP" = "true" ]; then
@@ -369,6 +492,11 @@ else
     mkdir -p "$(dirname "$ENV_FILE")"
     cat <<EOF > "$ENV_FILE"
 HAS_NVIDIA=$HAS_NVIDIA
+NVIDIA_DRIVER_BRANCH=$NVIDIA_DRIVER_BRANCH
+HAS_INTEL_GPU=$HAS_INTEL_GPU
+HAS_AMD_GPU=$HAS_AMD_GPU
+CPU_VENDOR=$CPU_VENDOR
+CPU_UCODE_PKG=$CPU_UCODE_PKG
 IS_LAPTOP=$IS_LAPTOP
 KERNEL_PKG=$KERNEL_PKG
 KERNEL_HEADERS_PKG=$KERNEL_HEADERS_PKG

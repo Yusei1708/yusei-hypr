@@ -527,6 +527,11 @@ if [ "${IS_LAPTOP:-false}" = "true" ] || compgen -G "/sys/class/power_supply/BAT
     echo -e "${GREEN}✓ Đã cấu hình tối ưu pin và tần số quét tự động cho Laptop!${NC}"
 fi
 
+# 3c. Đảm bảo các thư mục XDG người dùng chuẩn tồn tại (~/Pictures, ~/Videos, ...)
+if command -v xdg-user-dirs-update &>/dev/null; then
+    xdg-user-dirs-update 2>/dev/null || true
+fi
+
 # 4. Sao chép bộ sưu tập hình nền vào ~/Pictures/wallpapers (bảo tồn wallpaper.jpg đã có)
 yusei_sync_wallpapers "$SCRIPT_DIR" "$CONFIG_HOME"
 
