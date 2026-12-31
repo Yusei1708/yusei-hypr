@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# yusei-hypr: Hyprland/Wayland-aware xdg-open wrapper
+# ==============================================================================
+# Arch's /usr/bin/xdg-open falls back to DE=generic on Hyprland instead of
+# GLib's Freedesktop-compliant `gio open`. Delegate standard single-URI/file
+# opens in graphical sessions to `gio open`, falling back cleanly to the system
+# xdg-open binary (never recursing through PATH).
+# ==============================================================================
+
+set -u
+
+SYSTEM_XDG_OPEN="/usr/bin/xdg-open"
+if [[ ! -x "$SYSTEM_XDG_OPEN" ]]; then
+    SYSTEM_XDG_OPEN="/bin/xdg-open"
+fi
+
+# Delegate flags (--help, --manual, --version, etc.), non-single args, or
+# non-graphical sessions straight to the system xdg-open binary.
+if [[ "$#" -ne 1 ]] || [[ "${1:-}" == -* ]] || [[ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
+    exec "$SYSTEM_XDG_OPEN" "$@"
+fi
+
+if command -v gio >/dev/null 2>&1; then
+    if gio open "$1"; then
+        exit 0
+    fi
+fi
+
+exec "$SYSTEM_XDG_OPEN" "$@"

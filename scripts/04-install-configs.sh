@@ -16,6 +16,7 @@ YUSEI_CONFIG_DIRS=(
     "hypr" "waybar" "rofi" "kitty" "swaync" "wlogout"
     "fastfetch" "btop" "cava" "swappy" "wallust"
     "Kvantum" "qt5ct" "qt6ct" "quickshell" "fcitx5"
+    "xdg-desktop-portal"
 )
 
 TMP_PRESERVE=""
@@ -466,6 +467,22 @@ yusei_sync_local_runtime() {
     done
     if [[ "$desktop_updated" = "true" ]]; then
         update-desktop-database "$data_home/applications" 2>/dev/null || true
+    fi
+
+    # Triển khai các unit systemd --user của yusei-hypr (không đụng unit/symlink khác của người dùng)
+    local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+    if [[ -d "$repo_root/config/systemd/user" ]]; then
+        _yusei_atomic_copy_dir "$repo_root/config/systemd/user" "$config_home/systemd/user" "false"
+        if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+            systemctl --user daemon-reload 2>/dev/null || true
+            if [[ -f "$config_home/systemd/user/yusei-mime-sync.path" ]]; then
+                systemctl --user enable --now yusei-mime-sync.path 2>/dev/null || true
+            fi
+        fi
+    fi
+
+    if [[ -x "$HOME/.local/bin/yusei-mime-sync" ]]; then
+        "$HOME/.local/bin/yusei-mime-sync" 2>/dev/null || true
     fi
 
     echo -e "${GREEN}✓ Đã đồng bộ swww (0.9.5), bin/, scripts/, yusei_settings, yusei_camera & uninstall.sh vào ~/.local${NC}"

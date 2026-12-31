@@ -1,0 +1,801 @@
+#!/usr/bin/env python3
+"""yusei-mime-sync: App-agnostic Freedesktop MIME & URI scheme synchronizer.
+
+Keeps ~/.local/share/applications/*.desktop, ~/.config/mimeapps.list, and
+mimeinfo.cache consistent on Hyprland so xdg-desktop-portal OpenURI and gio/xdg-open
+reliably resolve every installed application without hardcoded app names.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+SCHEME_PREFIX = "x-scheme-handler/"
+HEADER_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+KV_RE = re.compile(r"^([A-Za-z0-9-]+(?:\[[^\]]+\])?)(\s*=\s*)(.*)$")
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Synchronize Freedesktop URI scheme handlers and mimeinfo.cache."
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show planned changes without modifying any files.",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Print detailed synchronization actions.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Ignore state stamp and force full check and database rebuild.",
+    )
+    return parser.parse_args()
+
+
+def get_xdg_paths() -> Tuple[Path, Path, Path, Path, List[Path], Path, Path]:
+    home = Path.home()
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config"))
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or (home / ".local" / "share"))
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state"))
+
+    user_apps = data_home / "applications"
+    mimeapps_path = config_home / "mimeapps.list"
+    stamp_path = state_home / "yusei-hypr" / "mime-sync.stamp"
+
+    raw_dirs = os.environ.get("XDG_DATA_DIRS", "")
+    data_dirs: List[str] = [d for d in raw_dirs.split(":") if d]
+    defaults = [
+        str(home / ".local/share/flatpak/exports/share"),
+        "/var/lib/flatpak/exports/share",
+        "/usr/local/share",
+        "/usr/share",
+    ]
+    for d in defaults:
+        if d not in data_dirs:
+            data_dirs.append(d)
+
+    seen: Set[str] = set()
+    user_apps_resolved = ""
+    try:
+        user_apps_resolved = str(user_apps.resolve())
+    except OSError:
+        user_apps_resolved = str(user_apps)
+
+    system_app_dirs: List[Path] = []
+    for d in data_dirs:
+        app_dir = Path(d) / "applications"
+        try:
+            key = str(app_dir.resolve())
+        except OSError:
+            key = str(app_dir)
+        if key == user_apps_resolved or key in seen:
+            continue
+        seen.add(key)
+        if app_dir.is_dir():
+            system_app_dirs.append(app_dir)
+
+    return home, config_home, data_home, user_apps, system_app_dirs, mimeapps_path, stamp_path
+
+
+def get_search_path(home: Path) -> str:
+    parts = [p for p in os.environ.get("PATH", "").split(":") if p]
+    local_bin = str(home / ".local" / "bin")
+    if local_bin not in parts:
+        parts.insert(0, local_bin)
+    for fallback in ("/usr/local/bin", "/usr/bin", "/bin"):
+        if fallback not in parts:
+            parts.append(fallback)
+    return ":".join(parts)
+
+
+def split_semicolon_list(value: str) -> List[str]:
+    items: List[str] = []
+    seen: Set[str] = set()
+    for part in value.split(";"):
+        tok = part.strip()
+        if tok and tok not in seen:
+            seen.add(tok)
+            items.append(tok)
+    return items
+
+
+def format_semicolon_list(items: Sequence[str], trailing: bool = True) -> str:
+    if not items:
+        return ""
+    joined = ";".join(items)
+    return (joined + ";") if trailing else joined
+
+
+def has_uri_placeholder(exec_val: str) -> bool:
+    stripped = exec_val.replace("%%", "")
+    return bool(re.search(r"%[uU]", stripped))
+
+
+def has_any_arg_placeholder(exec_val: str) -> bool:
+    stripped = exec_val.replace("%%", "")
+    return bool(re.search(r"%[uUfF]", stripped))
+
+
+def is_truthy(val: Optional[str]) -> bool:
+    return (val or "").strip().lower() == "true"
+
+
+def is_executable_token(token: str, search_path: str) -> bool:
+    if not token:
+        return False
+    if "/" in token:
+        p = Path(token)
+        return p.is_file() and os.access(p, os.X_OK)
+    return shutil.which(token, path=search_path) is not None
+
+
+def exec_is_available(
+    exec_val: Optional[str], try_exec: Optional[str], search_path: str
+) -> bool:
+    if try_exec and try_exec.strip():
+        if not is_executable_token(try_exec.strip(), search_path):
+            return False
+    if not exec_val or not exec_val.strip():
+        return False
+    try:
+        tokens = shlex.split(exec_val, posix=True)
+    except ValueError:
+        tokens = exec_val.split()
+    for tok in tokens:
+        if tok.startswith("%"):
+            continue
+        base = os.path.basename(tok)
+        if base == "env":
+            continue
+        if tok.startswith("-"):
+            continue
+        if ENV_ASSIGN_RE.match(tok):
+            continue
+        return is_executable_token(tok, search_path)
+    return False
+
+
+def parse_desktop_entry(path: Path) -> Optional[Dict[str, str]]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    in_entry = False
+    found_entry = False
+    data: Dict[str, str] = {}
+    for raw_line in text.splitlines():
+        hm = HEADER_RE.match(raw_line)
+        if hm:
+            if hm.group(1).strip() == "Desktop Entry":
+                in_entry = True
+                found_entry = True
+            else:
+                if in_entry:
+                    break
+                in_entry = False
+            continue
+        if not in_entry:
+            continue
+        stripped = raw_line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        kvm = KV_RE.match(raw_line)
+        if kvm:
+            key = kvm.group(1)
+            val = kvm.group(3)
+            # Only record non-localized exact keys we care about (last wins per spec? first is standard)
+            if "[" not in key:
+                data[key] = val.strip()
+    return data if found_entry else None
+
+
+def atomic_write_text(path: Path, content: str, preserve_mode: bool = True) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    orig_mode: Optional[int] = None
+    if preserve_mode and path.exists():
+        try:
+            orig_mode = stat.S_IMODE(path.stat().st_mode)
+        except OSError:
+            orig_mode = None
+    fd, tmp_name = tempfile.mkstemp(prefix=f".tmp.{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if orig_mode is not None:
+            os.chmod(tmp_name, orig_mode)
+        else:
+            os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def update_desktop_entry(
+    path: Path,
+    add_mimes: Set[str],
+    append_uri_arg: bool,
+    dry_run: bool,
+) -> Tuple[bool, List[str]]:
+    """Line-preserving [Desktop Entry] updater. Returns (changed, descriptions)."""
+    if not add_mimes and not append_uri_arg:
+        return False, []
+    try:
+        orig_text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, []
+
+    lines = orig_text.splitlines(keepends=True)
+    newline = "\n"
+    if lines and lines[0].endswith("\r\n"):
+        newline = "\r\n"
+
+    entry_start = -1
+    entry_end = len(lines)
+    for idx, line in enumerate(lines):
+        hm = HEADER_RE.match(line.rstrip("\r\n"))
+        if hm:
+            if hm.group(1).strip() == "Desktop Entry":
+                entry_start = idx
+            elif entry_start != -1:
+                entry_end = idx
+                break
+
+    if entry_start == -1:
+        return False, []
+
+    mime_idx: Optional[int] = None
+    exec_idx: Optional[int] = None
+    for idx in range(entry_start + 1, entry_end):
+        body = lines[idx].rstrip("\r\n")
+        kvm = KV_RE.match(body)
+        if not kvm:
+            continue
+        key = kvm.group(1)
+        if key == "MimeType":
+            mime_idx = idx
+        elif key == "Exec":
+            exec_idx = idx
+
+    changed = False
+    actions: List[str] = []
+
+    if add_mimes:
+        if mime_idx is not None:
+            line = lines[mime_idx]
+            nl = line[len(line.rstrip("\r\n")):]
+            body = line.rstrip("\r\n")
+            kvm = KV_RE.match(body)
+            assert kvm is not None
+            current = split_semicolon_list(kvm.group(3))
+            missing = sorted(m for m in add_mimes if m not in current)
+            if missing:
+                merged = current + missing
+                lines[mime_idx] = (
+                    f"{kvm.group(1)}{kvm.group(2)}{format_semicolon_list(merged, trailing=True)}{nl}"
+                )
+                changed = True
+                actions.append(f"added MimeType {', '.join(missing)}")
+        else:
+            sorted_add = sorted(add_mimes)
+            insert_at = entry_end
+            while insert_at > entry_start + 1 and lines[insert_at - 1].strip() == "":
+                insert_at -= 1
+            if insert_at > 0 and not lines[insert_at - 1].endswith(("\n", "\r\n")):
+                lines[insert_at - 1] += newline
+            lines.insert(
+                insert_at,
+                f"MimeType={format_semicolon_list(sorted_add, trailing=True)}{newline}",
+            )
+            if exec_idx is not None and exec_idx >= insert_at:
+                exec_idx += 1
+            changed = True
+            actions.append(f"inserted MimeType {', '.join(sorted_add)}")
+
+    if append_uri_arg and exec_idx is not None:
+        line = lines[exec_idx]
+        nl = line[len(line.rstrip("\r\n")):]
+        body = line.rstrip("\r\n")
+        kvm = KV_RE.match(body)
+        assert kvm is not None
+        exec_val = kvm.group(3).rstrip()
+        if exec_val and not has_any_arg_placeholder(exec_val):
+            lines[exec_idx] = f"{kvm.group(1)}{kvm.group(2)}{exec_val} %U{nl}"
+            changed = True
+            actions.append("appended %U to Exec")
+
+    if changed and not dry_run:
+        atomic_write_text(path, "".join(lines), preserve_mode=True)
+
+    return changed, actions
+
+
+class MimeAppsDoc:
+    """Line-preserving parser & editor for mimeapps.list."""
+
+    def __init__(self, text: str) -> None:
+        self.sections_order: List[str] = []
+        # Map section name -> list of (raw_line, key_or_none, list_of_values_or_none, sep_or_none)
+        self.preamble: List[str] = []
+        self.sections: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+        self.section_headers: Dict[str, str] = {}
+        self.newline = "\r\n" if "\r\n" in text else "\n"
+        self._parse(text)
+
+    def _parse(self, text: str) -> None:
+        current: Optional[str] = None
+        for line in text.splitlines(keepends=True):
+            hm = HEADER_RE.match(line.rstrip("\r\n"))
+            if hm:
+                name = hm.group(1).strip()
+                if name not in self.sections:
+                    self.sections_order.append(name)
+                    self.sections[name] = []
+                    self.section_headers[name] = line
+                    if not line.endswith(("\n", "\r\n")):
+                        self.section_headers[name] = line + self.newline
+                current = name
+                continue
+            if current is None:
+                self.preamble.append(line)
+                continue
+            body = line.rstrip("\r\n")
+            stripped = body.lstrip()
+            if not stripped or stripped.startswith("#"):
+                self.sections[current].append((line, None))
+                continue
+            if "=" in body:
+                key = body.split("=", 1)[0].strip()
+                self.sections[current].append((line, key))
+            else:
+                self.sections[current].append((line, None))
+
+    def get_map(self, section: str) -> Dict[str, List[str]]:
+        result: Dict[str, List[str]] = {}
+        for line, key in self.sections.get(section, []):
+            if key is None:
+                continue
+            _, rhs = line.rstrip("\r\n").split("=", 1)
+            result[key] = split_semicolon_list(rhs)
+        return result
+
+    def set_entry(self, section: str, key: str, values: Sequence[str]) -> bool:
+        if not values:
+            return self.remove_entry(section, key)
+        trailing = section != "Default Applications" or len(values) > 1
+        new_val = format_semicolon_list(values, trailing=trailing)
+        new_line = f"{key}={new_val}{self.newline}"
+
+        if section not in self.sections:
+            self.sections_order.append(section)
+            self.section_headers[section] = f"[{section}]{self.newline}"
+            self.sections[section] = [(new_line, key)]
+            return True
+
+        entries = self.sections[section]
+        found_indices = [i for i, (_, k) in enumerate(entries) if k == key]
+        if found_indices:
+            first_i = found_indices[0]
+            changed = False
+            if entries[first_i][0].rstrip("\r\n") != new_line.rstrip("\r\n"):
+                entries[first_i] = (new_line, key)
+                changed = True
+            for dup_i in reversed(found_indices[1:]):
+                del entries[dup_i]
+                changed = True
+            return changed
+
+        # Insert before trailing blank lines in the section
+        insert_at = len(entries)
+        while insert_at > 0 and entries[insert_at - 1][0].strip() == "":
+            insert_at -= 1
+        if insert_at > 0 and not entries[insert_at - 1][0].endswith(("\n", "\r\n")):
+            old_line, old_k = entries[insert_at - 1]
+            entries[insert_at - 1] = (old_line + self.newline, old_k)
+        entries.insert(insert_at, (new_line, key))
+        return True
+
+    def remove_entry(self, section: str, key: str) -> bool:
+        if section not in self.sections:
+            return False
+        entries = self.sections[section]
+        new_entries = [item for item in entries if item[1] != key]
+        if len(new_entries) == len(entries):
+            return False
+        self.sections[section] = new_entries
+        return True
+
+    def render(self) -> str:
+        out: List[str] = []
+        out.extend(self.preamble)
+        for sec in self.sections_order:
+            out.append(self.section_headers[sec])
+            for line, _ in self.sections[sec]:
+                out.append(line)
+        result = "".join(out)
+        if result and not result.endswith(("\n", "\r\n")):
+            result += self.newline
+        return result
+
+
+def stat_sig(path: Path) -> Tuple[int, int]:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, -1)
+
+
+def compute_fingerprint(
+    user_apps: Path, system_app_dirs: Sequence[Path], mimeapps_path: Path
+) -> Tuple[str, List[str]]:
+    hasher = hashlib.sha256()
+
+    user_desktops: List[str] = []
+    if user_apps.is_dir():
+        for entry in sorted(user_apps.glob("*.desktop")):
+            if entry.is_file() or entry.is_symlink():
+                user_desktops.append(entry.name)
+                mtime_ns, size = stat_sig(entry)
+                hasher.update(f"U|{entry.name}|{mtime_ns}|{size}\n".encode("utf-8"))
+        cache_mt, cache_sz = stat_sig(user_apps / "mimeinfo.cache")
+        hasher.update(f"UCACHE|{cache_mt}|{cache_sz}\n".encode("utf-8"))
+    else:
+        hasher.update(b"USER_APPS_MISSING\n")
+
+    mm_mt, mm_sz = stat_sig(mimeapps_path)
+    hasher.update(f"MIMEAPPS|{mm_mt}|{mm_sz}\n".encode("utf-8"))
+
+    for sys_dir in system_app_dirs:
+        dir_mt, _ = stat_sig(sys_dir)
+        cache_mt, cache_sz = stat_sig(sys_dir / "mimeinfo.cache")
+        hasher.update(
+            f"SYS|{sys_dir}|{dir_mt}|{cache_mt}|{cache_sz}\n".encode("utf-8")
+        )
+
+    return hasher.hexdigest(), user_desktops
+
+
+def load_stamp(stamp_path: Path) -> Tuple[str, List[str]]:
+    try:
+        raw = json.loads(stamp_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return str(raw.get("fingerprint", "")), list(raw.get("user_desktops", []))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        pass
+    return "", []
+
+
+def save_stamp(stamp_path: Path, fingerprint: str, user_desktops: Sequence[str]) -> None:
+    payload = json.dumps(
+        {
+            "fingerprint": fingerprint,
+            "user_desktops": sorted(user_desktops),
+        },
+        indent=2,
+    ) + "\n"
+    atomic_write_text(stamp_path, payload, preserve_mode=False)
+
+
+def build_desktop_index(
+    user_apps: Path, system_app_dirs: Sequence[Path], search_path: str
+) -> Tuple[
+    Dict[str, Dict[str, str]],
+    Dict[str, Path],
+    Dict[str, Dict[str, str]],
+    Dict[str, List[str]],
+]:
+    """Return (effective_entries, user_paths, system_entries, scheme_handlers)."""
+    system_entries: Dict[str, Dict[str, str]] = {}
+    for sys_dir in system_app_dirs:
+        try:
+            candidates = sorted(sys_dir.glob("*.desktop"))
+        except OSError:
+            continue
+        for df in candidates:
+            if df.name in system_entries:
+                continue
+            parsed = parse_desktop_entry(df)
+            if parsed is not None:
+                system_entries[df.name] = parsed
+
+    user_paths: Dict[str, Path] = {}
+    user_entries: Dict[str, Dict[str, str]] = {}
+    if user_apps.is_dir():
+        for df in sorted(user_apps.glob("*.desktop")):
+            if not (df.is_file() or df.is_symlink()):
+                continue
+            parsed = parse_desktop_entry(df)
+            if parsed is not None:
+                user_paths[df.name] = df
+                user_entries[df.name] = parsed
+
+    # Effective entries: user overrides system. Exclude Hidden=true or unavailable Exec/TryExec.
+    all_ids = sorted(set(system_entries.keys()) | set(user_entries.keys()))
+    effective_entries: Dict[str, Dict[str, str]] = {}
+    scheme_handlers: Dict[str, List[str]] = {}
+
+    for desktop_id in all_ids:
+        entry = user_entries.get(desktop_id) if desktop_id in user_entries else system_entries.get(desktop_id)
+        if not entry:
+            continue
+        if is_truthy(entry.get("Hidden")):
+            continue
+        if entry.get("Type", "Application").strip() != "Application":
+            continue
+        exec_val = entry.get("Exec", "")
+        try_exec = entry.get("TryExec")
+        if not exec_is_available(exec_val, try_exec, search_path):
+            continue
+        effective_entries[desktop_id] = entry
+
+        if has_uri_placeholder(exec_val):
+            for mime in split_semicolon_list(entry.get("MimeType", "")):
+                if mime.startswith(SCHEME_PREFIX):
+                    scheme_handlers.setdefault(mime, []).append(desktop_id)
+
+    return effective_entries, user_paths, system_entries, scheme_handlers
+
+
+def needs_desktop_db_rebuild(
+    user_apps: Path,
+    any_desktop_changed: bool,
+    prev_user_desktops: Sequence[str],
+    cur_user_desktops: Sequence[str],
+    force: bool,
+) -> bool:
+    if force or any_desktop_changed:
+        return True
+    if not user_apps.is_dir():
+        return False
+    cache_path = user_apps / "mimeinfo.cache"
+    if not cache_path.is_file():
+        return True
+    if sorted(prev_user_desktops) != sorted(cur_user_desktops):
+        return True
+    try:
+        cache_mtime = cache_path.stat().st_mtime_ns
+    except OSError:
+        return True
+    for df in user_apps.glob("*.desktop"):
+        try:
+            if df.stat().st_mtime_ns > cache_mtime:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def sync_once(args: argparse.Namespace) -> int:
+    home, _, _, user_apps, system_app_dirs, mimeapps_path, stamp_path = get_xdg_paths()
+    search_path = get_search_path(home)
+
+    def log(msg: str) -> None:
+        if args.verbose or args.dry_run:
+            print(msg)
+
+    fp_before, user_desktops_before = compute_fingerprint(
+        user_apps, system_app_dirs, mimeapps_path
+    )
+    prev_fp, prev_user_desktops = load_stamp(stamp_path)
+    cache_exists = (user_apps / "mimeinfo.cache").is_file() if user_apps.is_dir() else True
+
+    if not args.force and not args.dry_run and fp_before == prev_fp and cache_exists:
+        return 0
+
+    if mimeapps_path.is_file():
+        try:
+            orig_mimeapps_text = mimeapps_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            orig_mimeapps_text = ""
+    else:
+        orig_mimeapps_text = ""
+
+    mimeapps = MimeAppsDoc(orig_mimeapps_text)
+    defaults_map = mimeapps.get_map("Default Applications")
+    added_map = mimeapps.get_map("Added Associations")
+    removed_map = mimeapps.get_map("Removed Associations")
+
+    # Pass 1: Build initial desktop view to collect Rule 1 & Rule 2 updates for user .desktop files
+    _, user_paths, system_entries, _ = build_desktop_index(
+        user_apps, system_app_dirs, search_path
+    )
+
+    pending_add_mimes: Dict[str, Set[str]] = {}
+    pending_append_uri: Set[str] = set()
+
+    # Rule 1: User shadow inherits x-scheme-handler/* and %U from shadowed system .desktop
+    for desktop_id, user_path in sorted(user_paths.items()):
+        user_entry = parse_desktop_entry(user_path)
+        sys_entry = system_entries.get(desktop_id)
+        if not user_entry or not sys_entry:
+            continue
+        if is_truthy(user_entry.get("Hidden")) or is_truthy(sys_entry.get("Hidden")):
+            continue
+        user_mimes = set(split_semicolon_list(user_entry.get("MimeType", "")))
+        sys_schemes = {
+            m for m in split_semicolon_list(sys_entry.get("MimeType", "")) if m.startswith(SCHEME_PREFIX)
+        }
+        missing_schemes = sys_schemes - user_mimes
+        if missing_schemes:
+            pending_add_mimes.setdefault(desktop_id, set()).update(missing_schemes)
+        if has_uri_placeholder(sys_entry.get("Exec", "")) and not has_any_arg_placeholder(
+            user_entry.get("Exec", "")
+        ):
+            pending_append_uri.add(desktop_id)
+
+    # Rule 2: mimeapps.list -> user .desktop consistency for x-scheme-handler/*
+    for sec_map in (defaults_map, added_map):
+        for mime, handlers in sec_map.items():
+            if not mime.startswith(SCHEME_PREFIX):
+                continue
+            for desktop_id in handlers:
+                user_path = user_paths.get(desktop_id)
+                if user_path is None:
+                    continue
+                user_entry = parse_desktop_entry(user_path)
+                if not user_entry or is_truthy(user_entry.get("Hidden")):
+                    continue
+                user_mimes = set(split_semicolon_list(user_entry.get("MimeType", "")))
+                if mime not in user_mimes:
+                    pending_add_mimes.setdefault(desktop_id, set()).add(mime)
+                if not has_any_arg_placeholder(user_entry.get("Exec", "")):
+                    pending_append_uri.add(desktop_id)
+
+    any_desktop_changed = False
+    for desktop_id in sorted(set(pending_add_mimes.keys()) | pending_append_uri):
+        user_path = user_paths.get(desktop_id)
+        if user_path is None:
+            continue
+        add_mimes = pending_add_mimes.get(desktop_id, set())
+        append_uri = desktop_id in pending_append_uri
+        changed, actions = update_desktop_entry(
+            user_path, add_mimes, append_uri, dry_run=args.dry_run
+        )
+        if changed:
+            any_desktop_changed = True
+            prefix = "[dry-run] " if args.dry_run else ""
+            log(f"{prefix}desktop {desktop_id}: {'; '.join(actions)}")
+
+    # Rebuild effective index reflecting any user .desktop edits (or simulated edits in dry-run)
+    effective_entries, user_paths, system_entries, scheme_handlers = build_desktop_index(
+        user_apps, system_app_dirs, search_path
+    )
+    if args.dry_run and any_desktop_changed:
+        for desktop_id in set(pending_add_mimes.keys()) | pending_append_uri:
+            entry = effective_entries.get(desktop_id)
+            if not entry:
+                continue
+            mimes = set(split_semicolon_list(entry.get("MimeType", ""))) | pending_add_mimes.get(
+                desktop_id, set()
+            )
+            exec_ok = has_uri_placeholder(entry.get("Exec", "")) or (
+                desktop_id in pending_append_uri and not has_any_arg_placeholder(entry.get("Exec", ""))
+            )
+            if exec_ok:
+                for m in mimes:
+                    if m.startswith(SCHEME_PREFIX) and desktop_id not in scheme_handlers.get(m, []):
+                        scheme_handlers.setdefault(m, []).append(desktop_id)
+
+    # Rule 3: Prune dead handlers in [Default Applications] and [Added Associations]
+    mimeapps_changed = False
+    for section in ("Default Applications", "Added Associations"):
+        sec_map = mimeapps.get_map(section)
+        for mime, handlers in list(sec_map.items()):
+            valid = [h for h in handlers if h in effective_entries]
+            if valid == handlers:
+                continue
+            removed = [h for h in handlers if h not in effective_entries]
+            prefix = "[dry-run] " if args.dry_run else ""
+            if valid:
+                if mimeapps.set_entry(section, mime, valid):
+                    mimeapps_changed = True
+                    log(
+                        f"{prefix}mimeapps [{section}] {mime}: pruned {', '.join(removed)} -> {';'.join(valid)}"
+                    )
+            else:
+                replacement: Optional[str] = None
+                if section == "Default Applications" and mime.startswith(SCHEME_PREFIX):
+                    excluded = set(removed_map.get(mime, []))
+                    candidates = [h for h in scheme_handlers.get(mime, []) if h not in excluded]
+                    if len(candidates) == 1:
+                        replacement = candidates[0]
+                if replacement:
+                    if mimeapps.set_entry(section, mime, [replacement]):
+                        mimeapps_changed = True
+                        log(
+                            f"{prefix}mimeapps [{section}] {mime}: replaced dead {', '.join(removed)} -> {replacement}"
+                        )
+                else:
+                    if mimeapps.remove_entry(section, mime):
+                        mimeapps_changed = True
+                        log(
+                            f"{prefix}mimeapps [{section}] {mime}: removed dead {', '.join(removed)}"
+                        )
+
+    # Rule 4: Single-handler auto-default for x-scheme-handler/* without an existing valid default
+    cur_defaults = mimeapps.get_map("Default Applications")
+    for mime in sorted(scheme_handlers.keys()):
+        if mime in cur_defaults and cur_defaults[mime]:
+            continue
+        excluded = set(removed_map.get(mime, []))
+        candidates = sorted(set(h for h in scheme_handlers[mime] if h not in excluded))
+        if len(candidates) == 1:
+            prefix = "[dry-run] " if args.dry_run else ""
+            if mimeapps.set_entry("Default Applications", mime, [candidates[0]]):
+                mimeapps_changed = True
+                log(
+                    f"{prefix}mimeapps [Default Applications] {mime}: auto-default -> {candidates[0]}"
+                )
+
+    if mimeapps_changed and not args.dry_run:
+        rendered = mimeapps.render()
+        if rendered != orig_mimeapps_text:
+            atomic_write_text(mimeapps_path, rendered, preserve_mode=True)
+
+    rebuild_db = needs_desktop_db_rebuild(
+        user_apps, any_desktop_changed, prev_user_desktops, user_desktops_before, args.force
+    )
+    if rebuild_db and user_apps.is_dir():
+        prefix = "[dry-run] " if args.dry_run else ""
+        if shutil.which("update-desktop-database"):
+            log(f"{prefix}update-desktop-database {user_apps}")
+            if not args.dry_run:
+                subprocess.run(
+                    ["update-desktop-database", str(user_apps)],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+    if not args.dry_run:
+        fp_after, user_desktops_after = compute_fingerprint(
+            user_apps, system_app_dirs, mimeapps_path
+        )
+        save_stamp(stamp_path, fp_after, user_desktops_after)
+    elif args.verbose and not any_desktop_changed and not mimeapps_changed and not rebuild_db:
+        print("No changes needed.")
+
+    return 0
+
+
+def main() -> int:
+    args = parse_args()
+    if args.dry_run:
+        return sync_once(args)
+
+    runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = runtime_dir / "yusei-mime-sync.lock"
+    with open(lock_path, "w", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        return sync_once(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

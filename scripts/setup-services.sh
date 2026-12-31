@@ -54,18 +54,28 @@ else
     echo -e "${GREEN}✓ [3/4] Bỏ qua dịch vụ nguồn điện Laptop (thiết bị tiêu chuẩn Desktop).${NC}"
 fi
 
-# 4. Kích hoạt PipeWire & WirePlumber Audio User Services
-echo -e "${BLUE}:: [4/4] Kích hoạt dịch vụ âm thanh người dùng (PipeWire & WirePlumber)...${NC}"
+# 4. Kích hoạt PipeWire, WirePlumber & MIME Sync Watcher User Services
+echo -e "${BLUE}:: [4/4] Kích hoạt dịch vụ người dùng (PipeWire, WirePlumber & yusei-mime-sync.path)...${NC}"
 # Chỉ kích hoạt user service nếu không chạy trực tiếp dưới quyền root hoàn toàn (sudo không có UID người dùng)
 if [ "${EUID:-0}" -ne 0 ] || [ -n "${SUDO_USER:-}" ]; then
     RUN_AS_USER="${SUDO_USER:-$USER}"
     if [ "${EUID:-0}" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+        USER_HOME="$(getent passwd "$RUN_AS_USER" | cut -d: -f6)"
+        USER_RUNTIME="/run/user/$(id -u "$RUN_AS_USER")"
         # Gọi dưới quyền người dùng thực tế nếu đang trong sudo
-        sudo -u "$RUN_AS_USER" XDG_RUNTIME_DIR="/run/user/$(id -u "$RUN_AS_USER")" systemctl --user enable --now pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true
+        sudo -u "$RUN_AS_USER" XDG_RUNTIME_DIR="$USER_RUNTIME" systemctl --user enable --now pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true
+        if [[ -f "${USER_HOME}/.config/systemd/user/yusei-mime-sync.path" ]]; then
+            sudo -u "$RUN_AS_USER" XDG_RUNTIME_DIR="$USER_RUNTIME" systemctl --user daemon-reload 2>/dev/null || true
+            sudo -u "$RUN_AS_USER" XDG_RUNTIME_DIR="$USER_RUNTIME" systemctl --user enable --now yusei-mime-sync.path 2>/dev/null || true
+        fi
     else
         systemctl --user enable --now pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true
+        if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/yusei-mime-sync.path" ]]; then
+            systemctl --user daemon-reload 2>/dev/null || true
+            systemctl --user enable --now yusei-mime-sync.path 2>/dev/null || true
+        fi
     fi
-    echo -e "${GREEN}✓ Đã kích hoạt PipeWire, PipeWire-Pulse và WirePlumber user services!${NC}"
+    echo -e "${GREEN}✓ Đã kích hoạt PipeWire, PipeWire-Pulse, WirePlumber và yusei-mime-sync.path!${NC}"
 else
     echo -e "${YELLOW}ℹ️ Chạy dưới quyền root trực tiếp, dịch vụ user sẽ tự kích hoạt khi đăng nhập vào Desktop.${NC}"
 fi

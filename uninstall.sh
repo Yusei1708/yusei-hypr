@@ -705,6 +705,8 @@ cleanup_user_artifacts() {
         "power-optimizer"
         "yusei-settings"
         "yusei-camera"
+        "yusei-mime-sync"
+        "xdg-open"
     )
 
     local name
@@ -767,6 +769,36 @@ cleanup_user_artifacts() {
     done
     if [ "$desktop_removed" = "true" ]; then
         update-desktop-database "$APPS_DIR" 2>/dev/null || true
+    fi
+
+    # Dọn dẹp systemd --user watcher yusei-mime-sync
+    local user_systemd_dir="$CONFIG_HOME/systemd/user"
+    local unit_removed=false
+    if [ "$DRY_RUN" = "true" ]; then
+        for ufile in "$user_systemd_dir/yusei-mime-sync.path" "$user_systemd_dir/yusei-mime-sync.service"; do
+            if [[ -e "$ufile" || -L "$ufile" ]]; then
+                echo -e "${YELLOW}[DRY-RUN] Sẽ tắt và xóa systemd user unit: ${ufile}${NC}"
+            fi
+        done
+        if [[ -e "$STATE_DIR/mime-sync.stamp" ]]; then
+            echo -e "${YELLOW}[DRY-RUN] Sẽ xóa state stamp: ${STATE_DIR}/mime-sync.stamp${NC}"
+        fi
+    else
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl --user disable --now yusei-mime-sync.path 2>/dev/null || true
+            systemctl --user stop yusei-mime-sync.service 2>/dev/null || true
+        fi
+        for ufile in "$user_systemd_dir/yusei-mime-sync.path" "$user_systemd_dir/yusei-mime-sync.service"; do
+            if [[ -e "$ufile" || -L "$ufile" ]]; then
+                rm -f "$ufile"
+                unit_removed=true
+                echo -e "${GREEN}✓ Đã xóa systemd user unit: ${ufile}${NC}"
+            fi
+        done
+        if [ "$unit_removed" = "true" ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl --user daemon-reload 2>/dev/null || true
+        fi
+        rm -f "$STATE_DIR/mime-sync.stamp"
     fi
 
     cleanup_shell_hooks

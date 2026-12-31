@@ -1,0 +1,9 @@
+[Unit]
+Description=yusei-hypr: Synchronize MIME scheme handlers and desktop database
+StartLimitIntervalSec=10
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/sleep 0.3
+ExecStart=%h/.local/bin/yusei-mime-sync

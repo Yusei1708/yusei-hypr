@@ -7,8 +7,8 @@ local rainbow_cmd = "if [ -x '" .. C.userScripts .. "/RainbowBorders.sh' ]; then
 
 hl.on("hyprland.start", function()
     for _, cmd in ipairs({
-        "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE",
-        "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE",
+        "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP HYPRLAND_INSTANCE_SIGNATURE DISPLAY PATH XDG_DATA_DIRS QT_QPA_PLATFORM GDK_BACKEND",
+        "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP HYPRLAND_INSTANCE_SIGNATURE DISPLAY PATH XDG_DATA_DIRS QT_QPA_PLATFORM GDK_BACKEND",
         "if [ -x '" .. C.scriptsDir .. "/launch-daemons.sh' ]; then '" .. C.scriptsDir .. "/launch-daemons.sh'; else pidof swww-daemon >/dev/null 2>&1 || swww-daemon --format xrgb & pidof waybar >/dev/null 2>&1 || waybar & pidof swaync >/dev/null 2>&1 || swaync & pidof hypridle >/dev/null 2>&1 || hypridle & fi",
         "qs -c overview",
         "fcitx5 -d --replace",

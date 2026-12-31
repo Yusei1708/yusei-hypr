@@ -227,17 +227,59 @@ else
     report_item "Display Manager" "SDDM" "WARN" "Chưa cài đặt SDDM (Khởi động qua tty/start-hyprland)"
 fi
 
-# 5. Kiểm tra XDG Desktop Portal (Screen Share & Dialogs)
+# 5. Kiểm tra XDG Desktop Portal (Screen Share, FileChooser & OpenURI/AppChooser)
 if pacman -Qi xdg-desktop-portal-hyprland &>/dev/null; then
     report_item "Desktop Portal" "Portal Hyprland" "OK" "xdg-desktop-portal-hyprland đã được cài đặt"
 else
     report_item "Desktop Portal" "Portal Hyprland" "FAIL" "Thiếu xdg-desktop-portal-hyprland (ảnh hưởng share màn hình)"
 fi
 
+if pacman -Qi xdg-desktop-portal-gtk &>/dev/null; then
+    report_item "Desktop Portal" "Portal GTK" "OK" "xdg-desktop-portal-gtk đã được cài đặt"
+else
+    report_item "Desktop Portal" "Portal GTK" "FAIL" "Thiếu xdg-desktop-portal-gtk (ảnh hưởng FileChooser/AppChooser)"
+fi
+
 if pacman -Qi xdg-desktop-portal &>/dev/null; then
     report_item "Desktop Portal" "Portal Core" "OK" "xdg-desktop-portal đã được cài đặt"
 else
     report_item "Desktop Portal" "Portal Core" "FAIL" "Thiếu xdg-desktop-portal"
+fi
+
+if [ -f "$CONFIG_HOME/xdg-desktop-portal/hyprland-portals.conf" ]; then
+    report_item "Desktop Portal" "Portal Config" "OK" "Đã triển khai hyprland-portals.conf (FileChooser/AppChooser=gtk)"
+else
+    report_item "Desktop Portal" "Portal Config" "WARN" "Thiếu $CONFIG_HOME/xdg-desktop-portal/hyprland-portals.conf"
+fi
+
+if [ "$DRY_RUN" = "true" ] || [ -z "${WAYLAND_DISPLAY:-}" ] || ! command -v systemctl &>/dev/null || ! systemctl --user show-environment >/dev/null 2>&1; then
+    report_item "Desktop Portal" "Portal Services (live)" "OK" "Bỏ qua kiểm tra live (chế độ dry-run hoặc ngoài phiên Wayland)"
+else
+    INACTIVE_PORTALS=()
+    for psvc in xdg-desktop-portal.service xdg-desktop-portal-hyprland.service xdg-desktop-portal-gtk.service; do
+        if ! systemctl --user is-active "$psvc" &>/dev/null; then
+            INACTIVE_PORTALS+=("${psvc%.service}")
+        fi
+    done
+    if [ ${#INACTIVE_PORTALS[@]} -eq 0 ]; then
+        report_item "Desktop Portal" "Portal Services (live)" "OK" "core, hyprland & gtk đều đang chạy qua systemd --user"
+    else
+        report_item "Desktop Portal" "Portal Services (live)" "WARN" "Chưa active qua systemd --user: ${INACTIVE_PORTALS[*]} (chạy PortalHyprland.sh)"
+    fi
+fi
+
+# 5b. Kiểm tra hạ tầng mở URI / ứng dụng ngoài (yusei-mime-sync + xdg-open wrapper)
+MISSING_URI_TOOLS=()
+[ -x "$HOME/.local/bin/yusei-mime-sync" ] || MISSING_URI_TOOLS+=("yusei-mime-sync")
+[ -x "$HOME/.local/bin/xdg-open" ] || MISSING_URI_TOOLS+=("xdg-open")
+if [ ${#MISSING_URI_TOOLS[@]} -gt 0 ]; then
+    report_item "URI & App Handler" "MIME Sync & xdg-open" "WARN" "Thiếu trong ~/.local/bin: ${MISSING_URI_TOOLS[*]}"
+elif [ "$DRY_RUN" = "true" ] || ! command -v systemctl &>/dev/null || ! systemctl --user show-environment >/dev/null 2>&1; then
+    report_item "URI & App Handler" "MIME Sync & xdg-open" "OK" "Đã có yusei-mime-sync & xdg-open (bỏ qua check watcher live)"
+elif systemctl --user is-enabled yusei-mime-sync.path &>/dev/null && systemctl --user is-active yusei-mime-sync.path &>/dev/null; then
+    report_item "URI & App Handler" "MIME Sync & xdg-open" "OK" "yusei-mime-sync, xdg-open & watcher yusei-mime-sync.path đang hoạt động"
+else
+    report_item "URI & App Handler" "MIME Sync & xdg-open" "WARN" "yusei-mime-sync.path chưa bật/chạy (chạy: systemctl --user enable --now yusei-mime-sync.path)"
 fi
 
 # 6. Kiểm tra Font & Bộ gõ tiếng Việt (Fcitx5)

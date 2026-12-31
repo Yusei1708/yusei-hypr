@@ -40,6 +40,24 @@ if current_path ~= local_bin and current_path:sub(1, #local_bin + 1) ~= (local_b
     hl.env("PATH", local_bin .. ":" .. current_path)
 end
 
+-- Ensure XDG_DATA_DIRS includes Flatpak exports and standard system dirs for desktop portals
+do
+    local existing = os.getenv("XDG_DATA_DIRS") or ""
+    local dirs, seen = {}, {}
+    local function add_dir(d)
+        if d and d ~= "" and not seen[d] then
+            seen[d] = true
+            dirs[#dirs + 1] = d
+        end
+    end
+    for d in existing:gmatch("[^:]+") do add_dir(d) end
+    add_dir(C.home .. "/.local/share/flatpak/exports/share")
+    add_dir("/var/lib/flatpak/exports/share")
+    add_dir("/usr/local/share")
+    add_dir("/usr/share")
+    hl.env("XDG_DATA_DIRS", table.concat(dirs, ":"))
+end
+
 local function load_custom_env(filepath)
     C.each_clean_line(filepath, function(clean)
         local k, v = clean:match("^env%s*=%s*([^,]+)%s*,%s*(.+)$")
