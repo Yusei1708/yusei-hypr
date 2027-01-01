@@ -787,11 +787,13 @@ cleanup_user_artifacts() {
         rm -f "$pw_aec_conf" "$pw_share_conf" "$xdph_conf" "$STATE_DIR/share-picker-remember.json"
     fi
 
-    # Dọn dẹp systemd --user watcher yusei-mime-sync
+    # Dọn dẹp systemd --user watcher yusei-mime-sync & drop-in PipeWire-portal
     local user_systemd_dir="$CONFIG_HOME/systemd/user"
+    local dropin_xdph="$user_systemd_dir/xdg-desktop-portal-hyprland.service.d/10-yusei-pipewire.conf"
+    local dropin_xdp="$user_systemd_dir/xdg-desktop-portal.service.d/10-yusei-pipewire.conf"
     local unit_removed=false
     if [ "$DRY_RUN" = "true" ]; then
-        for ufile in "$user_systemd_dir/yusei-mime-sync.path" "$user_systemd_dir/yusei-mime-sync.service"; do
+        for ufile in "$user_systemd_dir/yusei-mime-sync.path" "$user_systemd_dir/yusei-mime-sync.service" "$dropin_xdph" "$dropin_xdp"; do
             if [[ -e "$ufile" || -L "$ufile" ]]; then
                 echo -e "${YELLOW}[DRY-RUN] Sẽ tắt và xóa systemd user unit: ${ufile}${NC}"
             fi
@@ -804,13 +806,14 @@ cleanup_user_artifacts() {
             systemctl --user disable --now yusei-mime-sync.path 2>/dev/null || true
             systemctl --user stop yusei-mime-sync.service 2>/dev/null || true
         fi
-        for ufile in "$user_systemd_dir/yusei-mime-sync.path" "$user_systemd_dir/yusei-mime-sync.service"; do
+        for ufile in "$user_systemd_dir/yusei-mime-sync.path" "$user_systemd_dir/yusei-mime-sync.service" "$dropin_xdph" "$dropin_xdp"; do
             if [[ -e "$ufile" || -L "$ufile" ]]; then
                 rm -f "$ufile"
                 unit_removed=true
                 echo -e "${GREEN}✓ Đã xóa systemd user unit: ${ufile}${NC}"
             fi
         done
+        rmdir "$user_systemd_dir/xdg-desktop-portal-hyprland.service.d" "$user_systemd_dir/xdg-desktop-portal.service.d" 2>/dev/null || true
         if [ "$unit_removed" = "true" ] && command -v systemctl >/dev/null 2>&1; then
             systemctl --user daemon-reload 2>/dev/null || true
         fi

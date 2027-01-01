@@ -2,20 +2,32 @@
 # ==============================================================================
 # yusei-hypr: Clean Systemd-Managed XDG Desktop Portal & MIME Sync Bootstrap
 # ==============================================================================
-# Synchronously exports full session environment to D-Bus/systemd, runs
-# yusei-mime-sync, clears any orphaned/conflicting portals, and restarts the
-# portal stack cleanly under systemd --user (with binary fallback only if no
-# systemd user manager is available).
+# Synchronously exports full session environment (with deduplicated PATH) to
+# D-Bus/systemd, ensures PipeWire is active, runs yusei-mime-sync, clears any
+# orphaned/conflicting portals, restarts the portal stack cleanly under
+# systemd --user, and verifies xdg-desktop-portal-hyprland registers as a live
+# PipeWire client.
 # ==============================================================================
 
 set -euo pipefail
 
-# Ensure ~/.local/bin precedes system binaries
-LOCAL_BIN="$HOME/.local/bin"
-case ":${PATH:-}:" in
-    *":$LOCAL_BIN:"*) ;;
-    *) export PATH="$LOCAL_BIN:${PATH:-/usr/local/bin:/usr/bin:/bin}" ;;
-esac
+# Deduplicate PATH while keeping ~/.local/bin first
+_dedup_path() {
+    local local_bin="$HOME/.local/bin"
+    local input="${PATH:-/usr/local/bin:/usr/bin:/bin}"
+    local result="$local_bin"
+    local entry
+    local IFS=':'
+    for entry in $input /usr/local/bin /usr/bin /bin; do
+        [[ -z "$entry" ]] && continue
+        case ":$result:" in
+            *":$entry:"*) ;;
+            *) result="${result}:$entry" ;;
+        esac
+    done
+    printf '%s' "$result"
+}
+export PATH="$(_dedup_path)"
 
 # Ensure XDG_DATA_DIRS includes Flatpak exports and standard system dirs
 _add_data_dir() {
@@ -89,8 +101,25 @@ start_portal_binary() {
     return 1
 }
 
+_xdph_in_pipewire() {
+    if command -v pw-cli >/dev/null 2>&1; then
+        pw-cli ls Client 2>/dev/null | grep -q 'application\.name = "xdg-desktop-portal-hyprland"'
+        return $?
+    elif command -v wpctl >/dev/null 2>&1; then
+        wpctl status 2>/dev/null | grep -q 'xdg-desktop-portal-hyprland'
+        return $?
+    fi
+    return 0
+}
+
 # 3. Prefer systemd --user managed portals so services stay tracked with full env
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    # Guarantee PipeWire + WirePlumber are active BEFORE starting xdph
+    systemctl --user start \
+        pipewire.service \
+        pipewire-pulse.service \
+        wireplumber.service 2>/dev/null || true
+
     systemctl --user stop \
         xdg-desktop-portal.service \
         xdg-desktop-portal-hyprland.service \
@@ -112,6 +141,19 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
         xdg-desktop-portal-hyprland.service \
         xdg-desktop-portal-gtk.service
     systemctl --user restart xdg-desktop-portal.service
+
+    # Verify xdg-desktop-portal-hyprland is registered as a live PipeWire client
+    pw_ok=false
+    for _ in $(seq 1 15); do
+        if _xdph_in_pipewire; then
+            pw_ok=true
+            break
+        fi
+        sleep 0.2
+    done
+    if [[ "$pw_ok" != "true" ]]; then
+        systemctl --user restart xdg-desktop-portal-hyprland.service xdg-desktop-portal.service 2>/dev/null || true
+    fi
 
     # Ensure real-time MIME watcher is active if installed
     if systemctl --user list-unit-files yusei-mime-sync.path >/dev/null 2>&1; then

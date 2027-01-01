@@ -579,10 +579,15 @@ yusei_sync_local_runtime() {
         update-desktop-database "$data_home/applications" 2>/dev/null || true
     fi
 
-    # Triển khai các unit systemd --user của yusei-hypr (không đụng unit/symlink khác của người dùng)
+    # Triển khai các unit & drop-in systemd --user của yusei-hypr (không đụng unit/symlink khác của người dùng)
     local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
     if [[ -d "$repo_root/config/systemd/user" ]]; then
-        _yusei_atomic_copy_dir "$repo_root/config/systemd/user" "$config_home/systemd/user" "false"
+        local src_unit rel_unit dst_unit
+        while IFS= read -r -d '' src_unit; do
+            rel_unit="${src_unit#"$repo_root/config/systemd/user/"}"
+            dst_unit="$config_home/systemd/user/$rel_unit"
+            _yusei_atomic_copy_file "$src_unit" "$dst_unit" || true
+        done < <(find "$repo_root/config/systemd/user" -mindepth 1 -type f -print0)
         if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
             systemctl --user daemon-reload 2>/dev/null || true
             if [[ -f "$config_home/systemd/user/yusei-mime-sync.path" ]]; then
@@ -627,10 +632,23 @@ echo -e "${BLUE}:: [Configs] Đang cài đặt các file cấu hình yusei-hypr 
 
 # Nạp thông tin phần cứng
 HAS_NVIDIA="false"
+HAS_INTEL_GPU="false"
+HAS_AMD_GPU="false"
 IS_LAPTOP="false"
 if [ -f /tmp/yusei-hypr/detected.env ]; then
     # shellcheck disable=SC1091
     . /tmp/yusei-hypr/detected.env
+elif [[ -x "$SCRIPT_DIR/scripts/hardware-detect.sh" ]] && command -v python3 &>/dev/null; then
+    eval "$("$SCRIPT_DIR/scripts/hardware-detect.sh" --json --dry-run 2>/dev/null | python3 -c '
+import json, shlex, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for k, ek in [("has_nvidia", "HAS_NVIDIA"), ("has_intel_gpu", "HAS_INTEL_GPU"), ("has_amd_gpu", "HAS_AMD_GPU"), ("is_laptop", "IS_LAPTOP")]:
+    v = d.get(k, False)
+    print(f"{ek}={shlex.quote(\"true\" if v else \"false\")}")
+' 2>/dev/null || true)"
 else
     HAS_NVIDIA="$(yusei_detect_nvidia_readonly "$SCRIPT_DIR")"
 fi
@@ -642,10 +660,20 @@ if [[ "$SYNC_USERSCRIPTS" == "true" ]]; then
     yusei_sync_userscripts "$SCRIPT_DIR" "$CONFIG_HOME"
 fi
 
-# 3. Kích hoạt NVIDIA nếu được phát hiện
+# 3. Kích hoạt NVIDIA nếu chỉ có GPU rời NVIDIA (bỏ qua trên laptop hybrid Intel/AMD + NVIDIA để giữ DMA-BUF/screencopy sạch)
 if [ "${HAS_NVIDIA:-false}" = "true" ]; then
-    echo -e "${YELLOW}:: Đang kích hoạt nạp nvidia.conf trong hyprland.conf...${NC}"
-    yusei_enable_hypr_nvidia_conf "$CONFIG_HOME"
+    if [ "${HAS_INTEL_GPU:-false}" = "true" ] || [ "${HAS_AMD_GPU:-false}" = "true" ]; then
+        if [[ -f "$CONFIG_HOME/hypr/nvidia.enabled" ]]; then
+            rm -f "$CONFIG_HOME/hypr/nvidia.enabled"
+        fi
+        if [[ -f "$CONFIG_HOME/hypr/legacy/hyprland.conf" ]]; then
+            sed -i -E 's@^[[:space:]]*source[[:space:]]*=[[:space:]]*(\.\./|\./|~/\.config/hypr/)nvidia\.conf@# source = ../nvidia.conf@g' "$CONFIG_HOME/hypr/legacy/hyprland.conf"
+        fi
+        echo -e "${BLUE}:: [GPU] Phát hiện laptop Hybrid (iGPU + NVIDIA): giữ iGPU xử lý Wayland/DMA-BUF để không lỗi chia sẻ màn hình.${NC}"
+    else
+        echo -e "${YELLOW}:: Đang kích hoạt nạp nvidia.conf trong hyprland.conf...${NC}"
+        yusei_enable_hypr_nvidia_conf "$CONFIG_HOME"
+    fi
 fi
 
 # 3b. Cấu hình tự động và quản lý nguồn điện cho Laptop

@@ -52,6 +52,18 @@ for _, path in ipairs({
 end
 
 local function should_load_nvidia()
+    -- On hybrid Intel/AMD + NVIDIA laptops, let the integrated GPU drive the
+    -- Wayland display & DMA-BUF screencopy cleanly without forcing GBM_BACKEND=nvidia-drm.
+    for idx = 0, 5 do
+        local uev = io.open("/sys/class/drm/card" .. idx .. "/device/uevent", "r")
+        if uev then
+            local content = uev:read("*a") or ""
+            uev:close()
+            if content:match("DRIVER=i915") or content:match("DRIVER=amdgpu") or content:match("DRIVER=xe") then
+                return false
+            end
+        end
+    end
     if C.file_exists(C.home .. "/.config/hypr/nvidia.enabled") then
         return true
     end
@@ -69,18 +81,7 @@ local function should_load_nvidia()
         end)
         if sourced then return true end
     end
-    if not C.file_exists("/proc/driver/nvidia/version") then return false end
-    for idx = 0, 5 do
-        local uev = io.open("/sys/class/drm/card" .. idx .. "/device/uevent", "r")
-        if uev then
-            local content = uev:read("*a") or ""
-            uev:close()
-            if content:match("DRIVER=i915") or content:match("DRIVER=amdgpu") or content:match("DRIVER=xe") then
-                return false
-            end
-        end
-    end
-    return true
+    return C.file_exists("/proc/driver/nvidia/version")
 end
 
 C.nvidia_enabled = should_load_nvidia()

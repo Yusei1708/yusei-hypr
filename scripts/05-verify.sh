@@ -261,11 +261,30 @@ else
             INACTIVE_PORTALS+=("${psvc%.service}")
         fi
     done
-    if [ ${#INACTIVE_PORTALS[@]} -eq 0 ]; then
-        report_item "Desktop Portal" "Portal Services (live)" "OK" "core, hyprland & gtk đều đang chạy qua systemd --user"
-    else
+    if [ ${#INACTIVE_PORTALS[@]} -ne 0 ]; then
         report_item "Desktop Portal" "Portal Services (live)" "WARN" "Chưa active qua systemd --user: ${INACTIVE_PORTALS[*]} (chạy PortalHyprland.sh)"
+    elif command -v pw-cli &>/dev/null && pw-cli info 0 >/dev/null 2>&1; then
+        MISSING_PW_CLIENTS=()
+        PW_CLIENTS="$(pw-cli ls Client 2>/dev/null || true)"
+        echo "$PW_CLIENTS" | grep -q 'application\.name = "xdg-desktop-portal-hyprland"' || MISSING_PW_CLIENTS+=("xdg-desktop-portal-hyprland")
+        echo "$PW_CLIENTS" | grep -q 'application\.name = "xdg-desktop-portal"' || MISSING_PW_CLIENTS+=("xdg-desktop-portal")
+        if [ ${#MISSING_PW_CLIENTS[@]} -eq 0 ]; then
+            report_item "Desktop Portal" "Portal Services (live)" "OK" "core, hyprland & gtk active + đã kết nối PipeWire live"
+        else
+            report_item "Desktop Portal" "Portal Services (live)" "FAIL" "Mất kết nối PipeWire client: ${MISSING_PW_CLIENTS[*]} (chạy PortalHyprland.sh)"
+        fi
+    else
+        report_item "Desktop Portal" "Portal Services (live)" "OK" "core, hyprland & gtk đều đang chạy qua systemd --user"
     fi
+fi
+
+MISSING_PORTAL_DROPINS=()
+[ -f "$CONFIG_HOME/systemd/user/xdg-desktop-portal-hyprland.service.d/10-yusei-pipewire.conf" ] || MISSING_PORTAL_DROPINS+=("xdph")
+[ -f "$CONFIG_HOME/systemd/user/xdg-desktop-portal.service.d/10-yusei-pipewire.conf" ] || MISSING_PORTAL_DROPINS+=("xdp")
+if [ ${#MISSING_PORTAL_DROPINS[@]} -eq 0 ]; then
+    report_item "Desktop Portal" "PipeWire Coupling" "OK" "Đã triển khai drop-in PartOf=pipewire.service (xdph & xdp)"
+else
+    report_item "Desktop Portal" "PipeWire Coupling" "WARN" "Thiếu drop-in 10-yusei-pipewire.conf cho: ${MISSING_PORTAL_DROPINS[*]}"
 fi
 
 # 5b. Kiểm tra hạ tầng mở URI / ứng dụng ngoài (yusei-mime-sync + xdg-open wrapper)
@@ -286,7 +305,9 @@ fi
 MISSING_SHARE_PICKER=()
 [ -f "$CONFIG_HOME/hypr/xdph.conf" ] || MISSING_SHARE_PICKER+=("xdph.conf")
 [ -x "$HOME/.local/bin/yusei-share-picker" ] || MISSING_SHARE_PICKER+=("yusei-share-picker")
-if [ ${#MISSING_SHARE_PICKER[@]} -eq 0 ]; then
+if [ "$HAS_NVIDIA" = "true" ] && { [ "$HAS_INTEL_GPU" = "true" ] || [ "$HAS_AMD_GPU" = "true" ]; } && [ -f "$CONFIG_HOME/hypr/nvidia.enabled" ]; then
+    report_item "Screen Share" "Picker & Hybrid GPU" "WARN" "Laptop hybrid đang có nvidia.enabled (gỡ để tránh ép GBM_BACKEND=nvidia-drm hỏng DMA-BUF)"
+elif [ ${#MISSING_SHARE_PICKER[@]} -eq 0 ]; then
     report_item "Screen Share" "Picker & Remember" "OK" "xdph.conf & yusei-share-picker sẵn sàng"
 else
     report_item "Screen Share" "Picker & Remember" "WARN" "Thiếu: ${MISSING_SHARE_PICKER[*]}"
@@ -304,6 +325,12 @@ if [ "$DRY_RUN" != "true" ] && command -v pactl &>/dev/null && pactl info &>/dev
     pactl list short sources 2>/dev/null | grep -q "yusei_aec_mic" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_aec_mic trong PipeWire")
     pactl list short sources 2>/dev/null | grep -q "yusei_system_audio_source" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_system_audio_source trong PipeWire")
     pactl list short sinks 2>/dev/null | grep -q "yusei_share_sink" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_share_sink trong PipeWire")
+    if command -v pw-link &>/dev/null; then
+        cap_links="$(pw-link -l 2>/dev/null | awk '/^yusei_system_audio_capture:/{in_b=1; next} /^[^ \t]/{in_b=0} in_b{print}')"
+        if [ -n "$cap_links" ] && echo "$cap_links" | grep -q 'alsa_output\.'; then
+            SHARE_AUDIO_WARNS+=("yusei_system_audio_capture đang nối nhầm vào monitor loa thật!")
+        fi
+    fi
 fi
 if [ ${#SHARE_AUDIO_WARNS[@]} -eq 0 ]; then
     report_item "Screen Share" "System Audio & Flags" "OK" "WebRTC AEC, split-bus no-echo sink/source & Chrome loopback flags sẵn sàng"
