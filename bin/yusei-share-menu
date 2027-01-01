@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# yusei-share-menu: Quick Rofi control menu for Screen Share & Audio Mixing
+# ==============================================================================
+
+set -euo pipefail
+
+PICKER_STATUS="Chưa nhớ"
+if [[ -x "$HOME/.local/bin/yusei-share-picker" ]]; then
+    RAW_STATUS="$("$HOME/.local/bin/yusei-share-picker" --status 2>/dev/null || echo "none")"
+    if [[ "$RAW_STATUS" == remembered:* ]]; then
+        PICKER_STATUS="${RAW_STATUS#remembered: }"
+    fi
+fi
+
+AUDIO_STATE="inactive"
+if [[ -x "$HOME/.local/bin/yusei-share-audio" ]]; then
+    AUDIO_STATE="$("$HOME/.local/bin/yusei-share-audio" --status 2>/dev/null || echo "inactive")"
+fi
+
+if [[ "$AUDIO_STATE" == "active" ]]; then
+    AUDIO_OPT="Tắt trộn âm thanh: Mic + System Audio (Đang bật)"
+else
+    AUDIO_OPT="Bật trộn âm thanh: Mic + System Audio (Đang tắt)"
+fi
+
+RESET_OPT="Đặt lại nguồn màn hình đã nhớ (${PICKER_STATUS})"
+VOL_OPT="Mở điều khiển âm lượng (pavucontrol)"
+
+CHOICE="$(printf '%s\n%s\n%s\n' "$RESET_OPT" "$AUDIO_OPT" "$VOL_OPT" | rofi -dmenu -i -p "Screen Share" || true)"
+
+case "$CHOICE" in
+    "$RESET_OPT")
+        exec "$HOME/.local/bin/yusei-share-picker" --reset
+        ;;
+    "$AUDIO_OPT")
+        exec "$HOME/.local/bin/yusei-share-audio" --toggle
+        ;;
+    "$VOL_OPT")
+        exec pavucontrol
+        ;;
+    *)
+        exit 0
+        ;;
+esac

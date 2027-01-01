@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Screen Share Control
+Name[vi]=Điều khiển Chia sẻ Màn hình
+Comment=Reset remembered screen share source and toggle system audio mixing
+Comment[vi]=Đặt lại nguồn chia sẻ màn hình đã nhớ và bật/tắt trộn âm thanh hệ thống
+Exec=yusei-share-menu
+Icon=video-display
+Terminal=false
+Categories=Settings;
+Keywords=screen;share;audio;remember;picker;mic;pipewire;

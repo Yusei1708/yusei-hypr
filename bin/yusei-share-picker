@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""yusei-share-picker: App-agnostic persistent remember wrapper for hyprland-share-picker.
+
+Remembers screen/window/workspace/region selections whenever the user checks
+"Remember this choice for future requests" (flag 'r') in hyprland-share-picker,
+reusing them across calls and browser restarts until the user resets or the
+target disappears. When unchecked, avoids double-prompts inside a single browser
+share action without persisting across separate future requests.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+SYSTEM_PICKER = "/usr/bin/hyprland-share-picker"
+SELECTION_RE = re.compile(r"^\[SELECTION\]([^/\n]*)/([^:\n]+):(.*)$")
+NOTIFY_DEBOUNCE_SEC = 5.0
+
+
+def get_paths() -> Tuple[Path, Path]:
+    home = Path.home()
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state"))
+    runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+    state_path = state_home / "yusei-hypr" / "share-picker-remember.json"
+    debounce_path = runtime_dir / "yusei-share-picker-notify.ts"
+    return state_path, debounce_path
+
+
+def atomic_write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".tmp.{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def load_state(state_path: Path) -> Optional[dict]:
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("type") and data.get("target"):
+            return data
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        pass
+    return None
+
+
+def clear_state(state_path: Path) -> bool:
+    try:
+        state_path.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
+
+
+def send_simple_toast(title: str, body: str, timeout_ms: int = 3000) -> None:
+    if not shutil.which("notify-send"):
+        return
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        return
+    try:
+        subprocess.run(
+            [
+                "notify-send",
+                "-a",
+                "Screen Share",
+                "-i",
+                "video-display",
+                "-u",
+                "low",
+                "-t",
+                str(timeout_ms),
+                title,
+                body,
+            ],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
+
+
+def spawn_remember_toast(state_path: Path, debounce_path: Path, label: str) -> None:
+    if not shutil.which("notify-send"):
+        return
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        return
+    now = time.time()
+    try:
+        last = float(debounce_path.read_text(encoding="utf-8").strip())
+        if now - last < NOTIFY_DEBOUNCE_SEC:
+            return
+    except (OSError, ValueError):
+        pass
+    try:
+        debounce_path.parent.mkdir(parents=True, exist_ok=True)
+        debounce_path.write_text(f"{now:.3f}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+    helper = (
+        "import os, subprocess, sys\n"
+        "state_path, label = sys.argv[1], sys.argv[2]\n"
+        "try:\n"
+        "    r = subprocess.run([\n"
+        "        'notify-send', '-a', 'Screen Share', '-i', 'video-display',\n"
+        "        '-u', 'low', '-t', '6000', '-A', 'reset=Chọn lại nguồn khác',\n"
+        "        'Chia sẻ màn hình', f'Đang dùng lại nguồn đã nhớ: {label}'\n"
+        "    ], capture_output=True, text=True, timeout=10)\n"
+        "    if r.stdout.strip() == 'reset':\n"
+        "        try:\n"
+        "            os.unlink(state_path)\n"
+        "        except OSError:\n"
+        "            pass\n"
+        "        subprocess.run([\n"
+        "            'notify-send', '-a', 'Screen Share', '-i', 'video-display',\n"
+        "            '-u', 'low', '-t', '3000',\n"
+        "            'Chia sẻ màn hình', 'Đã đặt lại. Lần chia sẻ tiếp theo sẽ hỏi lại.'\n"
+        "        ], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "except Exception:\n"
+        "    pass\n"
+    )
+    try:
+        subprocess.Popen(
+            [sys.executable, "-c", helper, str(state_path), label],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except OSError:
+        pass
+
+
+def parse_outputs() -> List[str]:
+    raw = os.environ.get("XDPH_OUTPUT_SHARING_LIST", "")
+    outputs: List[str] = []
+    if raw:
+        for chunk in raw.split(";"):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            name = chunk.split(":", 1)[0].strip()
+            if name:
+                outputs.append(name)
+    if outputs:
+        return outputs
+    if shutil.which("hyprctl"):
+        try:
+            r = subprocess.run(
+                ["hyprctl", "monitors", "-j"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if r.returncode == 0 and r.stdout.strip():
+                for mon in json.loads(r.stdout):
+                    name = mon.get("name")
+                    if name:
+                        outputs.append(str(name))
+        except Exception:
+            pass
+    return outputs
+
+
+def parse_windows() -> List[Dict[str, str]]:
+    raw = os.environ.get("XDPH_WINDOW_SHARING_LIST", "")
+    windows: List[Dict[str, str]] = []
+    if raw:
+        for chunk in raw.split("[HA>]"):
+            if not chunk or "[HC>]" not in chunk:
+                continue
+            try:
+                wid, rest = chunk.split("[HC>]", 1)
+                wclass, rest = rest.split("[HT>]", 1)
+                if "[HE>]" in rest:
+                    wtitle, handle = rest.split("[HE>]", 1)
+                else:
+                    wtitle, handle = rest, ""
+                wid = wid.strip()
+                if wid:
+                    windows.append(
+                        {
+                            "id": wid,
+                            "class": wclass.strip(),
+                            "title": wtitle.strip(),
+                            "handle": handle.strip(),
+                        }
+                    )
+            except ValueError:
+                continue
+    return windows
+
+
+def parse_workspaces() -> List[Dict[str, str]]:
+    for env_key in ("XDPH_WORKSPACE_SHARING_LIST_V3", "XDPH_WORKSPACE_SHARING_LIST_V2"):
+        raw = os.environ.get(env_key, "")
+        if not raw:
+            continue
+        items: List[Dict[str, str]] = []
+        for chunk in raw.split(";"):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            parts = chunk.split(":", 2)
+            if parts and parts[0].strip():
+                items.append(
+                    {
+                        "id": parts[0].strip(),
+                        "name": parts[1].strip() if len(parts) > 1 else parts[0].strip(),
+                    }
+                )
+        if items:
+            return items
+    if shutil.which("hyprctl"):
+        try:
+            r = subprocess.run(
+                ["hyprctl", "workspaces", "-j"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if r.returncode == 0 and r.stdout.strip():
+                return [
+                    {"id": str(ws.get("id", "")), "name": str(ws.get("name", ""))}
+                    for ws in json.loads(r.stdout)
+                    if ws.get("id") is not None or ws.get("name")
+                ]
+        except Exception:
+            pass
+    return []
+
+
+def resolve_remembered(state: dict) -> Optional[Tuple[str, str, str]]:
+    sel_type = str(state.get("type", "")).strip()
+    target = str(state.get("target", "")).strip()
+    label = str(state.get("label") or f"{sel_type}:{target}")
+    if not sel_type or not target:
+        return None
+
+    if sel_type == "screen":
+        outputs = parse_outputs()
+        if target in outputs:
+            return sel_type, target, label
+        return None
+
+    if sel_type == "region":
+        out_name = target.split("@", 1)[0].strip()
+        if out_name and out_name in parse_outputs():
+            return sel_type, target, label
+        return None
+
+    if sel_type in ("workspace", "workspace-id"):
+        workspaces = parse_workspaces()
+        if sel_type == "workspace-id":
+            for ws in workspaces:
+                if ws.get("id") == target:
+                    return sel_type, target, label
+        else:
+            for ws in workspaces:
+                if ws.get("name") == target or ws.get("id") == target:
+                    return sel_type, target, label
+        return None
+
+    if sel_type == "window":
+        windows = parse_windows()
+        if not windows:
+            return None
+        for win in windows:
+            if win["id"] == target:
+                win_label = win["title"] or win["class"] or label
+                return sel_type, win["id"], win_label
+        want_class = str(state.get("window_class", "")).strip()
+        want_title = str(state.get("window_title", "")).strip()
+        if want_class:
+            class_matches = [w for w in windows if w["class"] == want_class]
+            if want_title:
+                for w in class_matches:
+                    if w["title"] == want_title:
+                        return sel_type, w["id"], w["title"] or w["class"]
+            if len(class_matches) == 1:
+                w = class_matches[0]
+                return sel_type, w["id"], w["title"] or w["class"]
+        return None
+
+    return None
+
+
+def make_label(sel_type: str, target: str, windows: List[Dict[str, str]]) -> Tuple[str, str, str]:
+    if sel_type == "screen":
+        return f"Màn hình {target}", "", ""
+    if sel_type == "region":
+        return f"Vùng {target}", "", ""
+    if sel_type in ("workspace", "workspace-id"):
+        return f"Workspace {target}", "", ""
+    if sel_type == "window":
+        for w in windows:
+            if w["id"] == target:
+                label = w["title"] or w["class"] or f"Cửa sổ {target}"
+                return label, w["class"], w["title"]
+        return f"Cửa sổ {target}", "", ""
+    return f"{sel_type}:{target}", "", ""
+
+
+def run_cli(args: List[str], state_path: Path) -> Optional[int]:
+    if "--reset" in args:
+        existed = clear_state(state_path)
+        msg = (
+            "Đã đặt lại nguồn chia sẻ màn hình đã nhớ."
+            if existed
+            else "Hiện chưa có nguồn chia sẻ màn hình nào được nhớ."
+        )
+        print(msg)
+        send_simple_toast("Chia sẻ màn hình", msg)
+        return 0
+    if "--status" in args:
+        state = load_state(state_path)
+        if "--json" in args:
+            print(json.dumps({"remembered": state is not None, "state": state}, ensure_ascii=False))
+        elif state:
+            print(f"remembered: {state.get('label') or state.get('target')} ({state.get('type')}:{state.get('target')})")
+        else:
+            print("none")
+        return 0
+    return None
+
+
+def main() -> int:
+    state_path, debounce_path = get_paths()
+    args = sys.argv[1:]
+
+    cli_rc = run_cli(args, state_path)
+    if cli_rc is not None:
+        return cli_rc
+
+    # 1. Reuse remembered choice immediately if still valid
+    state = load_state(state_path)
+    if state is not None:
+        resolved = resolve_remembered(state)
+        if resolved is not None:
+            sel_type, live_target, label = resolved
+            sys.stdout.write(f"[SELECTION]r/{sel_type}:{live_target}\n")
+            sys.stdout.flush()
+            spawn_remember_toast(state_path, debounce_path, label)
+            return 0
+        # Target no longer exists -> clear stale entry and prompt user
+        clear_state(state_path)
+
+    # 2. Fall back to upstream hyprland-share-picker
+    picker_bin = SYSTEM_PICKER if os.access(SYSTEM_PICKER, os.X_OK) else shutil.which("hyprland-share-picker")
+    if not picker_bin:
+        sys.stderr.write("[yusei-share-picker] hyprland-share-picker not found\n")
+        return 1
+
+    proc = subprocess.run(
+        [picker_bin, *args],
+        stdout=subprocess.PIPE,
+        stderr=None,
+        text=True,
+    )
+    out = proc.stdout or ""
+    if proc.returncode != 0 or "[SELECTION]" not in out:
+        sys.stdout.write(out)
+        sys.stdout.flush()
+        return proc.returncode
+
+    windows = parse_windows()
+    out_lines: List[str] = []
+    allow_token = "--allow-token" in args
+    for raw_line in out.splitlines(keepends=True):
+        nl = raw_line[len(raw_line.rstrip("\r\n")):]
+        body = raw_line.rstrip("\r\n")
+        match = SELECTION_RE.match(body)
+        if not match:
+            out_lines.append(raw_line)
+            continue
+        flags, sel_type, target = match.group(1), match.group(2), match.group(3)
+        if "r" in flags:
+            label, wclass, wtitle = make_label(sel_type, target, windows)
+            atomic_write_json(
+                state_path,
+                {
+                    "type": sel_type,
+                    "target": target,
+                    "label": label,
+                    "window_class": wclass,
+                    "window_title": wtitle,
+                },
+            )
+            out_lines.append(raw_line)
+        else:
+            clear_state(state_path)
+            if allow_token:
+                # Pass transient token flag so browsers do not double-prompt
+                # during preview -> actual stream handoff, without persisting.
+                out_lines.append(f"[SELECTION]r{flags}/{sel_type}:{target}{nl}")
+            else:
+                out_lines.append(raw_line)
+
+    sys.stdout.write("".join(out_lines))
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

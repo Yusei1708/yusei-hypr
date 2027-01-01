@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# yusei-share-audio: On-demand Mic + System Audio Virtual Input Mixer (PipeWire)
+# ==============================================================================
+# Creates a temporary virtual Audio/Source ("Mic + System Audio (Share)") that
+# mixes the current hardware microphone and default desktop output. Useful for
+# any app/website that cannot attach system audio natively to screen sharing.
+# ==============================================================================
+
+set -euo pipefail
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+STATE_FILE="$RUNTIME_DIR/yusei-share-audio.state"
+BUS_NAME="yusei_share_mix_bus"
+OUT_NODE_NAME="yusei_mic_system_share"
+
+notify() {
+    if command -v notify-send >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
+        notify-send -a "Screen Share Audio" -i audio-input-microphone -u low -t 4500 "$1" "$2" >/dev/null 2>&1 || true
+    fi
+}
+
+is_pid_alive() {
+    local pid="$1"
+    [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+is_active() {
+    [[ -f "$STATE_FILE" ]] || return 1
+    local pid_out=""
+    # shellcheck disable=SC1090
+    source "$STATE_FILE" 2>/dev/null || return 1
+    [[ -n "${PID_OUT:-}" ]] && is_pid_alive "$PID_OUT"
+}
+
+find_hardware_source() {
+    local def=""
+    def="$(pactl get-default-source 2>/dev/null || true)"
+    if [[ -n "$def" && "$def" != yusei_* && "$def" != *.monitor ]]; then
+        printf '%s\n' "$def"
+        return 0
+    fi
+    pactl list short sources 2>/dev/null \
+        | awk '$2 !~ /^yusei_/ && $2 !~ /\.monitor$/ { print $2; exit }'
+}
+
+unload_stale_bus() {
+    local mid
+    while read -r mid; do
+        [[ -n "$mid" ]] && pactl unload-module "$mid" 2>/dev/null || true
+    done < <(pactl list short modules 2>/dev/null | awk -v b="sink_name=$BUS_NAME" 'index($0, b) > 0 { print $1 }')
+}
+
+cmd_off() {
+    local had_state=false
+    if [[ -f "$STATE_FILE" ]]; then
+        had_state=true
+        # shellcheck disable=SC1090
+        source "$STATE_FILE" 2>/dev/null || true
+        local p
+        for p in "${PID_MIC:-}" "${PID_SYS:-}" "${PID_OUT:-}"; do
+            if [[ -n "$p" ]] && is_pid_alive "$p"; then
+                kill "$p" 2>/dev/null || true
+            fi
+        done
+        if [[ -n "${MOD_ID:-}" ]]; then
+            pactl unload-module "$MOD_ID" 2>/dev/null || true
+        fi
+        rm -f "$STATE_FILE"
+    fi
+    unload_stale_bus
+    pkill -f "node.name=$OUT_NODE_NAME" 2>/dev/null || true
+    pkill -f "node.name=yusei_mix_" 2>/dev/null || true
+    if [[ "$had_state" == "true" ]]; then
+        echo "Mic + System Audio (Share) disabled."
+        notify "Chia sẻ âm thanh" "Đã tắt nguồn trộn 'Mic + System Audio (Share)'."
+    else
+        echo "inactive"
+    fi
+}
+
+cmd_on() {
+    if is_active; then
+        echo "active"
+        return 0
+    fi
+
+    if ! command -v pactl >/dev/null 2>&1 || ! command -v pw-loopback >/dev/null 2>&1; then
+        echo "Error: pactl and pw-loopback are required." >&2
+        return 1
+    fi
+
+    # Clean any partial residue first
+    cmd_off >/dev/null 2>&1 || true
+
+    local orig_sink orig_source hw_source mod_id
+    orig_sink="$(pactl get-default-sink 2>/dev/null || true)"
+    orig_source="$(pactl get-default-source 2>/dev/null || true)"
+    hw_source="$(find_hardware_source || true)"
+
+    if [[ -z "$hw_source" ]]; then
+        echo "Warning: no hardware microphone found; mixing system audio only." >&2
+    fi
+
+    mod_id="$(pactl load-module module-null-sink \
+        "sink_name=$BUS_NAME" \
+        "sink_properties=device.description=Yusei_Share_Mix_Internal priority.session=50 priority.driver=50")"
+
+    # Ensure loading the mix bus never hijacks the user's default sink/source
+    if [[ -n "$orig_sink" && "$orig_sink" != "$BUS_NAME" ]]; then
+        pactl set-default-sink "$orig_sink" 2>/dev/null || true
+    fi
+    if [[ -n "$orig_source" && "$orig_source" != yusei_* ]]; then
+        pactl set-default-source "$orig_source" 2>/dev/null || true
+    fi
+
+    local pid_mic="" pid_sys="" pid_out=""
+
+    if [[ -n "$hw_source" ]]; then
+        setsid -f pw-loopback \
+            --capture-props="node.name=yusei_mix_mic_cap target.object=$hw_source node.passive=true audio.position=[FL,FR]" \
+            --playback-props="node.name=yusei_mix_mic_play target.object=$BUS_NAME node.passive=true audio.position=[FL,FR]" \
+            </dev/null >/dev/null 2>&1 &
+        sleep 0.1
+        pid_mic="$(pgrep -n -f 'node.name=yusei_mix_mic_cap' || true)"
+    fi
+
+    setsid -f pw-loopback \
+        --capture-props="node.name=yusei_mix_sys_cap stream.capture.sink=true node.passive=true node.dont-reconnect=false audio.position=[FL,FR]" \
+        --playback-props="node.name=yusei_mix_sys_play target.object=$BUS_NAME node.passive=true audio.position=[FL,FR]" \
+        </dev/null >/dev/null 2>&1 &
+    sleep 0.1
+    pid_sys="$(pgrep -n -f 'node.name=yusei_mix_sys_cap' || true)"
+
+    setsid -f pw-loopback \
+        --capture-props="node.name=yusei_mix_out_cap target.object=$BUS_NAME stream.capture.sink=true node.passive=true audio.position=[FL,FR]" \
+        --playback-props="node.name=$OUT_NODE_NAME node.description=\"Mic + System Audio (Share)\" media.class=Audio/Source priority.driver=100 priority.session=100 audio.position=[FL,FR]" \
+        </dev/null >/dev/null 2>&1 &
+    sleep 0.25
+    pid_out="$(pgrep -n -f "node.name=$OUT_NODE_NAME" || true)"
+
+    # Re-confirm default sink/source stayed on hardware
+    if [[ -n "$orig_sink" && "$orig_sink" != "$BUS_NAME" ]]; then
+        pactl set-default-sink "$orig_sink" 2>/dev/null || true
+    fi
+    if [[ -n "$orig_source" && "$orig_source" != yusei_* ]]; then
+        pactl set-default-source "$orig_source" 2>/dev/null || true
+    fi
+
+    mkdir -p "$RUNTIME_DIR"
+    cat > "$STATE_FILE" <<EOF
+MOD_ID=$mod_id
+PID_MIC=$pid_mic
+PID_SYS=$pid_sys
+PID_OUT=$pid_out
+EOF
+
+    if [[ -z "$pid_out" ]] || ! is_pid_alive "$pid_out"; then
+        cmd_off >/dev/null 2>&1 || true
+        echo "Error: failed to start virtual mixed audio source." >&2
+        return 1
+    fi
+
+    echo "Mic + System Audio (Share) enabled."
+    notify "Chia sẻ âm thanh" "Đã bật 'Mic + System Audio (Share)'. Hãy chọn làm Micro trong cuộc gọi."
+}
+
+case "${1:---status}" in
+    --on)
+        cmd_on
+        ;;
+    --off)
+        cmd_off
+        ;;
+    --toggle)
+        if is_active; then
+            cmd_off
+        else
+            cmd_on
+        fi
+        ;;
+    --status)
+        if is_active; then
+            echo "active"
+        else
+            echo "inactive"
+        fi
+        ;;
+    -h|--help)
+        echo "Usage: $(basename "$0") --on | --off | --toggle | --status"
+        ;;
+    *)
+        echo "Usage: $(basename "$0") --on | --off | --toggle | --status" >&2
+        exit 2
+        ;;
+esac

@@ -707,6 +707,9 @@ cleanup_user_artifacts() {
         "yusei-camera"
         "yusei-mime-sync"
         "xdg-open"
+        "yusei-share-picker"
+        "yusei-share-audio"
+        "yusei-share-menu"
     )
 
     local name
@@ -755,7 +758,7 @@ cleanup_user_artifacts() {
     fi
 
     local desktop_removed=false
-    for desktop_name in yusei-settings.desktop yusei-camera.desktop; do
+    for desktop_name in yusei-settings.desktop yusei-camera.desktop yusei-screen-share.desktop; do
         local desktop_file="$APPS_DIR/$desktop_name"
         if [[ -e "$desktop_file" || -L "$desktop_file" ]]; then
             if [ "$DRY_RUN" = "true" ]; then
@@ -769,6 +772,18 @@ cleanup_user_artifacts() {
     done
     if [ "$desktop_removed" = "true" ]; then
         update-desktop-database "$APPS_DIR" 2>/dev/null || true
+    fi
+
+    # Dọn dẹp cấu hình Screen Share Audio (PipeWire) & trạng thái nhớ nguồn chia sẻ
+    local pw_share_conf="$CONFIG_HOME/pipewire/pipewire.conf.d/90-yusei-screen-audio.conf"
+    local xdph_conf="$CONFIG_HOME/hypr/xdph.conf"
+    if [ "$DRY_RUN" = "true" ]; then
+        echo -e "${YELLOW}[DRY-RUN] Sẽ tắt yusei-share-audio (nếu đang chạy) và xóa: ${pw_share_conf}, ${xdph_conf}, ${STATE_DIR}/share-picker-remember.json${NC}"
+    else
+        if [[ -x "$LOCAL_BIN_DIR/yusei-share-audio" ]]; then
+            "$LOCAL_BIN_DIR/yusei-share-audio" --off >/dev/null 2>&1 || true
+        fi
+        rm -f "$pw_share_conf" "$xdph_conf" "$STATE_DIR/share-picker-remember.json"
     fi
 
     # Dọn dẹp systemd --user watcher yusei-mime-sync

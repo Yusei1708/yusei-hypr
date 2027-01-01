@@ -27,6 +27,11 @@ SCHEME_PREFIX = "x-scheme-handler/"
 HEADER_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 KV_RE = re.compile(r"^([A-Za-z0-9-]+(?:\[[^\]]+\])?)(\s*=\s*)(.*)$")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+BROWSER_WRAPPER_MAP: Tuple[Tuple[str, str], ...] = (
+    ("/opt/google/chrome/google-chrome", "/usr/bin/google-chrome-stable"),
+    ("/opt/google/chrome-beta/google-chrome-beta", "/usr/bin/google-chrome-beta"),
+    ("/opt/google/chrome-unstable/google-chrome-unstable", "/usr/bin/google-chrome-unstable"),
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -333,6 +338,54 @@ def update_desktop_entry(
         atomic_write_text(path, "".join(lines), preserve_mode=True)
 
     return changed, actions
+
+
+def normalize_browser_wrappers(path: Path, dry_run: bool) -> Tuple[bool, List[str]]:
+    """Replace direct vendor browser binary Exec= prefixes with Arch wrapper scripts."""
+    active_map = [
+        (src, dst)
+        for src, dst in BROWSER_WRAPPER_MAP
+        if os.path.isfile(dst) and os.access(dst, os.X_OK)
+    ]
+    if not active_map:
+        return False, []
+    try:
+        orig_text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, []
+
+    lines = orig_text.splitlines(keepends=True)
+    changed = False
+    replaced_pairs: Set[str] = set()
+
+    for idx, line in enumerate(lines):
+        nl = line[len(line.rstrip("\r\n")):]
+        body = line.rstrip("\r\n")
+        kvm = KV_RE.match(body)
+        if not kvm or kvm.group(1) != "Exec":
+            continue
+        exec_val = kvm.group(3)
+        lead_ws = exec_val[: len(exec_val) - len(exec_val.lstrip())]
+        rest = exec_val.lstrip()
+        for src, dst in active_map:
+            if rest == src or rest.startswith(src + " ") or rest.startswith(src + "\t"):
+                new_rest = dst + rest[len(src) :]
+                lines[idx] = f"{kvm.group(1)}{kvm.group(2)}{lead_ws}{new_rest}{nl}"
+                changed = True
+                replaced_pairs.add(f"{src} -> {dst}")
+                break
+            quoted_src = f'"{src}"'
+            if rest == quoted_src or rest.startswith(quoted_src + " ") or rest.startswith(quoted_src + "\t"):
+                new_rest = dst + rest[len(quoted_src) :]
+                lines[idx] = f"{kvm.group(1)}{kvm.group(2)}{lead_ws}{new_rest}{nl}"
+                changed = True
+                replaced_pairs.add(f"{src} -> {dst}")
+                break
+
+    if changed and not dry_run:
+        atomic_write_text(path, "".join(lines), preserve_mode=True)
+
+    return changed, sorted(replaced_pairs)
 
 
 class MimeAppsDoc:
@@ -681,6 +734,18 @@ def sync_once(args: argparse.Namespace) -> int:
             any_desktop_changed = True
             prefix = "[dry-run] " if args.dry_run else ""
             log(f"{prefix}desktop {desktop_id}: {'; '.join(actions)}")
+
+    # Rule 5: Normalize direct vendor browser Exec= paths in user .desktop files
+    # to distro wrapper scripts so every browser window & PWA honors *-flags.conf.
+    for desktop_id, user_path in sorted(user_paths.items()):
+        user_entry = parse_desktop_entry(user_path)
+        if not user_entry or is_truthy(user_entry.get("Hidden")):
+            continue
+        w_changed, w_actions = normalize_browser_wrappers(user_path, dry_run=args.dry_run)
+        if w_changed:
+            any_desktop_changed = True
+            prefix = "[dry-run] " if args.dry_run else ""
+            log(f"{prefix}desktop {desktop_id}: normalized Exec ({'; '.join(w_actions)})")
 
     # Rebuild effective index reflecting any user .desktop edits (or simulated edits in dry-run)
     effective_entries, user_paths, system_entries, scheme_handlers = build_desktop_index(

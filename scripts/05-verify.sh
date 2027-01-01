@@ -282,6 +282,33 @@ else
     report_item "URI & App Handler" "MIME Sync & xdg-open" "WARN" "yusei-mime-sync.path chưa bật/chạy (chạy: systemctl --user enable --now yusei-mime-sync.path)"
 fi
 
+# 5c. Kiểm tra Screen Share Remember Picker & System Audio (PipeWire + Browser Flags)
+MISSING_SHARE_PICKER=()
+[ -f "$CONFIG_HOME/hypr/xdph.conf" ] || MISSING_SHARE_PICKER+=("xdph.conf")
+[ -x "$HOME/.local/bin/yusei-share-picker" ] || MISSING_SHARE_PICKER+=("yusei-share-picker")
+if [ ${#MISSING_SHARE_PICKER[@]} -eq 0 ]; then
+    report_item "Screen Share" "Picker & Remember" "OK" "xdph.conf & yusei-share-picker sẵn sàng"
+else
+    report_item "Screen Share" "Picker & Remember" "WARN" "Thiếu: ${MISSING_SHARE_PICKER[*]}"
+fi
+
+SHARE_AUDIO_WARNS=()
+[ -f "$CONFIG_HOME/pipewire/pipewire.conf.d/90-yusei-screen-audio.conf" ] || SHARE_AUDIO_WARNS+=("90-yusei-screen-audio.conf")
+[ -x "$HOME/.local/bin/yusei-share-audio" ] || SHARE_AUDIO_WARNS+=("yusei-share-audio")
+if [ -f "$CONFIG_HOME/chrome-flags.conf" ] && ! grep -q "PulseaudioLoopbackForScreenShare" "$CONFIG_HOME/chrome-flags.conf" 2>/dev/null; then
+    SHARE_AUDIO_WARNS+=("chrome-flags.conf thiếu PulseaudioLoopbackForScreenShare")
+fi
+if [ "$DRY_RUN" != "true" ] && command -v pactl &>/dev/null && pactl info &>/dev/null; then
+    if ! pactl list short sources 2>/dev/null | grep -q "yusei_system_audio_source"; then
+        SHARE_AUDIO_WARNS+=("chưa nạp yusei_system_audio_source trong PipeWire")
+    fi
+fi
+if [ ${#SHARE_AUDIO_WARNS[@]} -eq 0 ]; then
+    report_item "Screen Share" "System Audio & Flags" "OK" "PipeWire virtual source, yusei-share-audio & loopback flags sẵn sàng"
+else
+    report_item "Screen Share" "System Audio & Flags" "WARN" "Thiếu: ${SHARE_AUDIO_WARNS[*]}"
+fi
+
 # 6. Kiểm tra Font & Bộ gõ tiếng Việt (Fcitx5)
 if pacman -Qi fcitx5 &>/dev/null && pacman -Qi fcitx5-unikey &>/dev/null; then
     if [ -f "$CONFIG_HOME/fcitx5/profile" ]; then

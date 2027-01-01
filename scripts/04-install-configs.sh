@@ -16,7 +16,7 @@ YUSEI_CONFIG_DIRS=(
     "hypr" "waybar" "rofi" "kitty" "swaync" "wlogout"
     "fastfetch" "btop" "cava" "swappy" "wallust"
     "Kvantum" "qt5ct" "qt6ct" "quickshell" "fcitx5"
-    "xdg-desktop-portal"
+    "xdg-desktop-portal" "pipewire"
 )
 
 TMP_PRESERVE=""
@@ -243,6 +243,113 @@ yusei_sync_userscripts() {
     fi
 }
 
+yusei_sync_browser_flags() {
+    local repo_root="$1"
+    local config_home="$2"
+    local src_flags="$repo_root/config/browser-flags/chromium-audio-wayland.conf"
+    [[ -f "$src_flags" ]] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+
+    local targets=(
+        "$config_home/chrome-flags.conf"
+        "$config_home/chrome-beta-flags.conf"
+        "$config_home/chromium-flags.conf"
+        "$config_home/brave-flags.conf"
+        "$config_home/electron-flags.conf"
+    )
+
+    python3 - "$src_flags" "${targets[@]}" << 'PYEOF'
+import os
+import sys
+import tempfile
+
+src_path = sys.argv[1]
+targets = sys.argv[2:]
+
+enable_req = []
+disable_req = []
+ozone_req = None
+
+with open(src_path, "r", encoding="utf-8") as f:
+    for raw in f:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("--enable-features="):
+            enable_req.extend(x.strip() for x in line.split("=", 1)[1].split(",") if x.strip())
+        elif line.startswith("--disable-features="):
+            disable_req.extend(x.strip() for x in line.split("=", 1)[1].split(",") if x.strip())
+        elif line.startswith("--ozone-platform-hint="):
+            ozone_req = line
+
+def merge_unique(seq_a, seq_b):
+    out = []
+    seen = set()
+    for item in list(seq_a) + list(seq_b):
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+for tpath in targets:
+    orig_text = ""
+    if os.path.isfile(tpath):
+        with open(tpath, "r", encoding="utf-8", errors="replace") as f:
+            orig_text = f.read()
+
+    lines = orig_text.splitlines()
+    kept = []
+    cur_enable = []
+    cur_disable = []
+    has_ozone = False
+
+    for line in lines:
+        s = line.strip()
+        if s.startswith("--enable-features="):
+            cur_enable.extend(x.strip() for x in s.split("=", 1)[1].split(",") if x.strip())
+        elif s.startswith("--disable-features="):
+            cur_disable.extend(x.strip() for x in s.split("=", 1)[1].split(",") if x.strip())
+        else:
+            if s.startswith("--ozone-platform=") or s.startswith("--ozone-platform-hint="):
+                has_ozone = True
+            kept.append(line)
+
+    # Remove trailing blank lines before appending managed flags
+    while kept and kept[-1].strip() == "":
+        kept.pop()
+
+    if ozone_req and not has_ozone:
+        kept.append(ozone_req)
+
+    merged_enable = merge_unique(cur_enable, enable_req)
+    merged_disable = merge_unique(cur_disable, disable_req)
+
+    if merged_enable:
+        kept.append("--enable-features=" + ",".join(merged_enable))
+    if merged_disable:
+        kept.append("--disable-features=" + ",".join(merged_disable))
+
+    new_text = "\n".join(kept) + "\n"
+    if new_text == orig_text:
+        continue
+
+    os.makedirs(os.path.dirname(tpath), exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp.flags.", dir=os.path.dirname(tpath))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(new_text)
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, tpath)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+PYEOF
+    echo -e "${GREEN}✓ Đã gộp an toàn cờ âm thanh hệ thống & Wayland vào các tệp *-flags.conf (giữ nguyên cờ cá nhân)${NC}"
+}
+
 yusei_deploy_all_configs() {
     local repo_root="$1"
     local config_home="$2"
@@ -308,6 +415,9 @@ yusei_deploy_all_configs() {
         cp -a "$repo_root/config/hypr/userprefs.conf" "$config_home/hypr/userprefs.conf"
         echo -e "${GREEN}✓ Đã khởi tạo template cấu hình: $config_home/hypr/userprefs.conf${NC}"
     fi
+
+    # Gộp an toàn cờ âm thanh hệ thống & Wayland cho Chromium/Chrome/Brave/Electron
+    yusei_sync_browser_flags "$repo_root" "$config_home"
 
     # Đảm bảo phân quyền thực thi cho toàn bộ script trong config_home
     if [[ -d "$config_home/hypr/scripts" ]]; then
@@ -458,7 +568,7 @@ yusei_sync_local_runtime() {
     fi
 
     local desktop_updated=false
-    for desktop_name in yusei-settings.desktop yusei-camera.desktop; do
+    for desktop_name in yusei-settings.desktop yusei-camera.desktop yusei-screen-share.desktop; do
         if [[ -f "$repo_root/config/$desktop_name" ]]; then
             mkdir -p "$data_home/applications"
             cp -f "$repo_root/config/$desktop_name" "$data_home/applications/"
