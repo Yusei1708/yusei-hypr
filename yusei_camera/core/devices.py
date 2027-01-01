@@ -187,6 +187,55 @@ def parse_v4l2_controls(output: str) -> Dict[str, V4L2Control]:
     return controls
 
 
+_VIRTUAL_SOURCE_PREFIXES = ("yusei_share_", "yusei_system_audio_", "yusei_mix_")
+
+
+def _friendly_source_desc(name: str, is_mon: bool) -> str:
+    short = name.removesuffix(".monitor")
+    if "pci-" in short:
+        return "Micro tích hợp (Internal Audio)" if not is_mon else "Monitor âm thanh hệ thống"
+    if "usb-" in short:
+        cleaned = re.sub(r"^alsa_(input|output)\.usb-", "", short)
+        cleaned = re.sub(r"-\d+\..*$", "", cleaned).replace("_", " ").strip()
+        return f"{cleaned} (Monitor)" if is_mon else cleaned
+    return short
+
+
+def parse_pactl_list_sources(output: str) -> List[AudioSource]:
+    """Parse `pactl list sources` output into AudioSource objects with real descriptions."""
+    sources: List[AudioSource] = []
+    cur: Optional[Dict[str, str]] = None
+
+    def _flush(block: Optional[Dict[str, str]]) -> None:
+        if not block:
+            return
+        name = block.get("name", "").strip()
+        if not name:
+            return
+        mon_of = block.get("monitor_of", "n/a").strip().lower()
+        is_virtual_share = name.startswith(_VIRTUAL_SOURCE_PREFIXES)
+        is_mon = name.endswith(".monitor") or (bool(mon_of) and mon_of != "n/a") or is_virtual_share
+        desc = block.get("desc", "").strip() or _friendly_source_desc(name, is_mon)
+        sources.append(AudioSource(name=name, description=desc, is_monitor=is_mon))
+
+    for line in output.splitlines():
+        if line.startswith("Source #"):
+            _flush(cur)
+            cur = {}
+            continue
+        if cur is None:
+            continue
+        s = line.strip()
+        if s.startswith("Name: "):
+            cur["name"] = s.split(": ", 1)[1].strip()
+        elif s.startswith("Description: "):
+            cur["desc"] = s.split(": ", 1)[1].strip()
+        elif s.startswith("Monitor of Sink: "):
+            cur["monitor_of"] = s.split(": ", 1)[1].strip()
+    _flush(cur)
+    return sources
+
+
 def parse_pactl_sources(output: str) -> List[AudioSource]:
     """Parse `pactl list short sources` output into AudioSource objects."""
     sources: List[AudioSource] = []
@@ -197,17 +246,8 @@ def parse_pactl_sources(output: str) -> List[AudioSource]:
         name = parts[1].strip()
         if not name:
             continue
-        is_mon = name.endswith(".monitor")
-        # Produce a concise readable description from source name
-        short = name.removesuffix(".monitor")
-        if "pci-" in short:
-            desc = "Micro tích hợp (Internal Audio)" if not is_mon else "Monitor âm thanh hệ thống"
-        elif "usb-" in short:
-            cleaned = re.sub(r"^alsa_(input|output)\.usb-", "", short)
-            cleaned = re.sub(r"-\d+\..*$", "", cleaned).replace("_", " ").strip()
-            desc = f"{cleaned} (Monitor)" if is_mon else cleaned
-        else:
-            desc = short
+        is_mon = name.endswith(".monitor") or name.startswith(_VIRTUAL_SOURCE_PREFIXES)
+        desc = _friendly_source_desc(name, is_mon)
         sources.append(AudioSource(name=name, description=desc, is_monitor=is_mon))
     return sources
 
@@ -309,8 +349,11 @@ def reset_controls_to_default(device: str) -> None:
 def list_audio_sources(include_monitors: bool = False) -> List[AudioSource]:
     if not shutil.which("pactl"):
         return []
-    out = _run_cmd(["pactl", "list", "short", "sources"])
-    sources = parse_pactl_sources(out)
+    out_full = _run_cmd(["pactl", "list", "sources"])
+    sources = parse_pactl_list_sources(out_full) if out_full.strip() else []
+    if not sources:
+        out = _run_cmd(["pactl", "list", "short", "sources"])
+        sources = parse_pactl_sources(out)
     if not include_monitors:
         sources = [s for s in sources if not s.is_monitor]
     return sources

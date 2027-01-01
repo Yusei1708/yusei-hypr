@@ -87,7 +87,9 @@
 		],
 	},
 	"ignored-sinks": [
-		"Easy Effects Sink"
+		"Easy Effects Sink",
+		"Share Audio Output",
+		"Yusei_Share_Mix_Internal"
 	],
 	"scroll-step": 5.0,
 	"on-click": "$HOME/.config/hypr/scripts/Volume.sh --toggle",

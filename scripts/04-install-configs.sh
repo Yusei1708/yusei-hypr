@@ -16,7 +16,7 @@ YUSEI_CONFIG_DIRS=(
     "hypr" "waybar" "rofi" "kitty" "swaync" "wlogout"
     "fastfetch" "btop" "cava" "swappy" "wallust"
     "Kvantum" "qt5ct" "qt6ct" "quickshell" "fcitx5"
-    "xdg-desktop-portal" "pipewire"
+    "xdg-desktop-portal"
 )
 
 TMP_PRESERVE=""
@@ -419,6 +419,21 @@ yusei_deploy_all_configs() {
     # Gộp an toàn cờ âm thanh hệ thống & Wayland cho Chromium/Chrome/Brave/Electron
     yusei_sync_browser_flags "$repo_root" "$config_home"
 
+    # Dọn drop-in PipeWire cũ chạy ngầm gây cướp clock USB DAC/loa & rác pavucontrol
+    local legacy_pw_dir="$config_home/pipewire/pipewire.conf.d"
+    local legacy_pw_removed=false
+    for legacy_pw in "60-yusei-echo-cancel.conf" "90-yusei-screen-audio.conf"; do
+        if [[ -e "$legacy_pw_dir/$legacy_pw" || -L "$legacy_pw_dir/$legacy_pw" ]]; then
+            rm -f "$legacy_pw_dir/$legacy_pw"
+            legacy_pw_removed=true
+        fi
+    done
+    if [[ "$legacy_pw_removed" == "true" ]]; then
+        rmdir "$legacy_pw_dir" 2>/dev/null || true
+        rmdir "$config_home/pipewire" 2>/dev/null || true
+        echo -e "${GREEN}✓ Đã dọn drop-in PipeWire ảo cũ (chuyển sang chế độ on-demand qua yusei-share-audio)${NC}"
+    fi
+
     # Đảm bảo phân quyền thực thi cho toàn bộ script trong config_home
     if [[ -d "$config_home/hypr/scripts" ]]; then
         find "$config_home/hypr/scripts" -type f -name "*.sh" -exec chmod +x {} + 2>/dev/null || true
@@ -703,11 +718,23 @@ for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
             echo "$POKEMON_BANNER" >> "$rc"
             echo -e "${GREEN}✓ Đã tích hợp Pokemon Fastfetch vào $(basename "$rc")${NC}"
         fi
-        if ! grep -q "alias yay=" "$rc"; then
-            echo "" >> "$rc"
-            echo "# Chặn yay/paru tự động thay thế swww bằng awww khi cập nhật" >> "$rc"
-            echo "alias yay='yay --ignore swww,awww'" >> "$rc"
-            echo "alias paru='paru --ignore swww,awww'" >> "$rc"
+        if grep -qE "^(alias yay='yay --ignore swww,awww'|alias paru='paru --ignore swww,awww'|# Chặn yay/paru tự động thay thế swww bằng awww khi cập nhật)$" "$rc"; then
+            python3 - "$rc" << 'PYEOF'
+import sys
+path = sys.argv[1]
+drop = {
+    "# Chặn yay/paru tự động thay thế swww bằng awww khi cập nhật",
+    "alias yay='yay --ignore swww,awww'",
+    "alias paru='paru --ignore swww,awww'",
+}
+with open(path, "r", encoding="utf-8", errors="replace") as f:
+    lines = f.readlines()
+kept = [ln for ln in lines if ln.rstrip("\r\n") not in drop]
+if kept != lines:
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(kept)
+PYEOF
+            echo -e "${GREEN}✓ Đã gỡ alias yay/paru cũ khỏi $(basename "$rc") (bảo vệ swww đã chuyển sang IgnorePkg trong /etc/pacman.conf)${NC}"
         fi
     fi
 done

@@ -17,8 +17,9 @@ _dedup_path() {
     local input="${PATH:-/usr/local/bin:/usr/bin:/bin}"
     local result="$local_bin"
     local entry
-    local IFS=':'
-    for entry in $input /usr/local/bin /usr/bin /bin; do
+    local _entries=()
+    IFS=':' read -r -a _entries <<< "$input"
+    for entry in "${_entries[@]}" /usr/local/bin /usr/bin /bin; do
         [[ -z "$entry" ]] && continue
         case ":$result:" in
             *":$entry:"*) ;;
@@ -84,7 +85,7 @@ elif command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 kill_quietly() {
-    killall -q "$1" 2>/dev/null || true
+    killall -q "$1" 2>/dev/null || pkill -x "$1" 2>/dev/null || true
 }
 
 start_portal_binary() {
@@ -102,11 +103,14 @@ start_portal_binary() {
 }
 
 _xdph_in_pipewire() {
+    local out=""
     if command -v pw-cli >/dev/null 2>&1; then
-        pw-cli ls Client 2>/dev/null | grep -q 'application\.name = "xdg-desktop-portal-hyprland"'
+        out="$(pw-cli ls Client 2>/dev/null || true)"
+        grep -Fq 'application.name = "xdg-desktop-portal-hyprland"' <<<"$out"
         return $?
     elif command -v wpctl >/dev/null 2>&1; then
-        wpctl status 2>/dev/null | grep -q 'xdg-desktop-portal-hyprland'
+        out="$(wpctl status 2>/dev/null || true)"
+        grep -Fq 'xdg-desktop-portal-hyprland' <<<"$out"
         return $?
     fi
     return 0
@@ -139,8 +143,8 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
 
     systemctl --user restart \
         xdg-desktop-portal-hyprland.service \
-        xdg-desktop-portal-gtk.service
-    systemctl --user restart xdg-desktop-portal.service
+        xdg-desktop-portal-gtk.service 2>/dev/null || true
+    systemctl --user restart xdg-desktop-portal.service 2>/dev/null || true
 
     # Verify xdg-desktop-portal-hyprland is registered as a live PipeWire client
     pw_ok=false

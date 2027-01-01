@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# yusei-share-menu: Quick Rofi control menu for Screen Share & Audio Mixing
+# yusei-share-menu: Quick Rofi control menu for Screen Share & On-Demand Audio
 # ==============================================================================
 
 set -euo pipefail
@@ -14,21 +14,29 @@ if [[ -x "$HOME/.local/bin/yusei-share-picker" ]]; then
 fi
 
 AUDIO_STATE="inactive"
+AEC_STATE="inactive"
 if [[ -x "$HOME/.local/bin/yusei-share-audio" ]]; then
     AUDIO_STATE="$("$HOME/.local/bin/yusei-share-audio" --status 2>/dev/null || echo "inactive")"
+    AEC_STATE="$("$HOME/.local/bin/yusei-share-audio" --aec-status 2>/dev/null || echo "inactive")"
 fi
 
 if [[ "$AUDIO_STATE" == "active" ]]; then
-    AUDIO_OPT="Tắt trộn âm thanh không vọng: Mic + Shared Audio (Đang bật)"
+    AUDIO_OPT="Tắt chia sẻ âm thanh không vọng: Mic + Shared Audio (Đang bật)"
 else
-    AUDIO_OPT="Bật trộn âm thanh không vọng: Mic + Shared Audio (Đang tắt)"
+    AUDIO_OPT="Bật chia sẻ âm thanh không vọng: Mic + Shared Audio (Đang tắt)"
+fi
+
+if [[ "$AEC_STATE" == "active" ]]; then
+    AEC_OPT="Tắt lọc vọng micro hệ thống (AEC PipeWire) (Đang bật)"
+else
+    AEC_OPT="Bật lọc vọng micro hệ thống (AEC PipeWire) (Đang tắt)"
 fi
 
 PICK_APP_OPT="Chọn app/tab phát vào luồng chia sẻ (không vọng tiếng gọi)"
 RESET_OPT="Đặt lại nguồn màn hình đã nhớ (${PICKER_STATUS})"
 VOL_OPT="Mở điều khiển âm lượng (pavucontrol)"
 
-CHOICE="$(printf '%s\n%s\n%s\n%s\n' "$RESET_OPT" "$AUDIO_OPT" "$PICK_APP_OPT" "$VOL_OPT" | rofi -dmenu -i -p "Screen Share" || true)"
+CHOICE="$(printf '%s\n%s\n%s\n%s\n%s\n' "$RESET_OPT" "$AUDIO_OPT" "$PICK_APP_OPT" "$AEC_OPT" "$VOL_OPT" | rofi -dmenu -i -p "Screen Share" || true)"
 
 case "$CHOICE" in
     "$RESET_OPT")
@@ -39,6 +47,9 @@ case "$CHOICE" in
         ;;
     "$PICK_APP_OPT")
         exec "$HOME/.local/bin/yusei-share-audio" --pick
+        ;;
+    "$AEC_OPT")
+        exec "$HOME/.local/bin/yusei-share-audio" --aec-toggle
         ;;
     "$VOL_OPT")
         exec pavucontrol

@@ -19,27 +19,27 @@ fi
 
 # Play the next track
 play_next() {
-  playerctl next
+  playerctl next 2>/dev/null || true
   show_music_notification
 }
 
 # Play the previous track
 play_previous() {
-  playerctl previous
+  playerctl previous 2>/dev/null || true
   show_music_notification
 }
 
 # Toggle play/pause
 toggle_play_pause() {
-  playerctl play-pause
+  playerctl play-pause 2>/dev/null || true
   sleep 0.1
   show_music_notification
 }
 
 # Stop playback
 stop_playback() {
-  playerctl stop
-  notify-send -e -u low -i $music_icon " Playback:" " Stopped"
+  playerctl stop 2>/dev/null || true
+  notify-send -e -u low -i "$music_icon" " Playback:" " Stopped"
 }
 
 # Display notification with song information

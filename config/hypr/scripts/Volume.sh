@@ -13,7 +13,8 @@ get_volume() {
     fi
 
     local volume
-    volume=$(pamixer --get-volume)
+    volume=$(pamixer --get-volume 2>/dev/null || true)
+    [[ "${volume:-}" =~ ^[0-9]+$ ]] || volume=0
     if [[ "$volume" -eq 0 ]]; then
         echo "Muted"
     else
@@ -23,12 +24,13 @@ get_volume() {
 
 # Get icons
 get_icon() {
-    if [[ "$(pamixer --get-mute)" == "true" ]]; then
+    if [[ "$(pamixer --get-mute 2>/dev/null || true)" == "true" ]]; then
         echo "$iDIR/volume-mute.png"
         return
     fi
 
-    current=$(pamixer --get-volume)
+    current=$(pamixer --get-volume 2>/dev/null || true)
+    [[ "${current:-}" =~ ^[0-9]+$ ]] || current=0
     if [[ "$current" -le 30 ]]; then
         echo "$iDIR/volume-low.png"
     elif [[ "$current" -le 60 ]]; then
@@ -40,8 +42,9 @@ get_icon() {
 
 # Notify
 notify_user() {
-    local muted="$(pamixer --get-mute)"
-    local level="$(pamixer --get-volume)"
+    local muted="$(pamixer --get-mute 2>/dev/null || true)"
+    local level="$(pamixer --get-volume 2>/dev/null || true)"
+    [[ "${level:-}" =~ ^[0-9]+$ ]] || level=0
 
     if [[ "$muted" == "true" || "$level" -eq 0 ]]; then
         notify-send -e -h string:x-canonical-private-synchronous:volume_notif \
@@ -50,14 +53,14 @@ notify_user() {
     else
         notify-send -e -h int:value:"$level" -h string:x-canonical-private-synchronous:volume_notif \
             -h boolean:SWAYNC_BYPASS_DND:true -u low -i "$(get_icon)" \
-            " Volume Level:" " ${level}%" &&
-            "$sDIR/Sounds.sh" --volume
+            " Volume Level:" " ${level}%"
+        "$sDIR/Sounds.sh" --volume >/dev/null 2>&1 &
     fi
 }
 
 # Increase Volume
 inc_volume() {
-    if [ "$(pamixer --get-mute)" == "true" ]; then
+    if [ "$(pamixer --get-mute 2>/dev/null || true)" == "true" ]; then
         toggle_mute
     else
         pamixer -i "$1" --allow-boost --set-limit 150 && notify_user
@@ -66,10 +69,10 @@ inc_volume() {
 
 # Decrease Volume
 dec_volume() {
-    if [ "$(pamixer --get-mute)" == "true" ]; then
+    if [ "$(pamixer --get-mute 2>/dev/null || true)" == "true" ]; then
         toggle_mute
     else
-        pamixer -d "$1" && notify_user
+        pamixer -d "$1" --allow-boost && notify_user
     fi
 }
 
@@ -92,9 +95,10 @@ toggle_mic() {
 }
 # Get Mic Icon
 get_mic_icon() {
-    local muted="$(pamixer --default-source --get-mute)"
-    local current="$(pamixer --default-source --get-volume)"
-    if [[ "$muted" == "true" || "$current" -eq "0" ]]; then
+    local muted="$(pamixer --default-source --get-mute 2>/dev/null || true)"
+    local current="$(pamixer --default-source --get-volume 2>/dev/null || true)"
+    [[ "${current:-}" =~ ^[0-9]+$ ]] || current=0
+    if [[ "$muted" == "true" || "$current" -eq 0 ]]; then
         echo "$iDIR/microphone-mute.png"
     else
         echo "$iDIR/microphone.png"
@@ -103,13 +107,14 @@ get_mic_icon() {
 
 # Get Microphone Volume
 get_mic_volume() {
-    if [[ "$(pamixer --default-source --get-mute)" == "true" ]]; then
+    if [[ "$(pamixer --default-source --get-mute 2>/dev/null || true)" == "true" ]]; then
         echo "Muted"
         return
     fi
 
     local volume
-    volume=$(pamixer --default-source --get-volume)
+    volume=$(pamixer --default-source --get-volume 2>/dev/null || true)
+    [[ "${volume:-}" =~ ^[0-9]+$ ]] || volume=0
     if [[ "$volume" -eq 0 ]]; then
         echo "Muted"
     else
@@ -119,8 +124,9 @@ get_mic_volume() {
 
 # Notify for Microphone
 notify_mic_user() {
-    local muted="$(pamixer --default-source --get-mute)"
-    local level="$(pamixer --default-source --get-volume)"
+    local muted="$(pamixer --default-source --get-mute 2>/dev/null || true)"
+    local level="$(pamixer --default-source --get-volume 2>/dev/null || true)"
+    [[ "${level:-}" =~ ^[0-9]+$ ]] || level=0
     local icon message
 
     if [[ "$muted" == "true" || "$level" -eq 0 ]]; then

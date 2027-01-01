@@ -74,6 +74,11 @@
         "format-icons": {
             "default": ["󰕿", "󰖀", "󰕾"]
         },
+        "ignored-sinks": [
+            "Easy Effects Sink",
+            "Share Audio Output",
+            "Yusei_Share_Mix_Internal"
+        ],
         "on-click": "pavucontrol",
         "scroll-step": 5
     },

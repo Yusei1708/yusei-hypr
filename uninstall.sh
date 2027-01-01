@@ -783,8 +783,10 @@ cleanup_user_artifacts() {
     else
         if [[ -x "$LOCAL_BIN_DIR/yusei-share-audio" ]]; then
             "$LOCAL_BIN_DIR/yusei-share-audio" --off >/dev/null 2>&1 || true
+            "$LOCAL_BIN_DIR/yusei-share-audio" --aec-off >/dev/null 2>&1 || true
         fi
         rm -f "$pw_aec_conf" "$pw_share_conf" "$xdph_conf" "$STATE_DIR/share-picker-remember.json"
+        rmdir "$CONFIG_HOME/pipewire/pipewire.conf.d" "$CONFIG_HOME/pipewire" 2>/dev/null || true
     fi
 
     # Dọn dẹp systemd --user watcher yusei-mime-sync & drop-in PipeWire-portal

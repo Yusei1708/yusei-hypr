@@ -333,7 +333,9 @@
 		],
 	},
 	"ignored-sinks": [
-		"Easy Effects Sink"
+		"Easy Effects Sink",
+		"Share Audio Output",
+		"Yusei_Share_Mix_Internal"
 	],
 	"scroll-step": 5.0,
 	"on-click": "$HOME/.config/hypr/scripts/Volume.sh --toggle",
@@ -358,8 +360,16 @@
       "car": "",
       "default": ["", "", ""]
     },
-  "on-click": "pamixer --toggle-mute",
+  "ignored-sinks": [
+    "Easy Effects Sink",
+    "Share Audio Output",
+    "Yusei_Share_Mix_Internal"
+  ],
+  "scroll-step": 5.0,
+  "on-click": "$HOME/.config/hypr/scripts/Volume.sh --toggle",
   "on-click-right": "pavucontrol -t 3",
+  "on-scroll-up": "$HOME/.config/hypr/scripts/Volume.sh --inc",
+  "on-scroll-down": "$HOME/.config/hypr/scripts/Volume.sh --dec",
   "tooltip": true,
   "tooltip-format": "{icon} {desc} | {volume}%",
 },

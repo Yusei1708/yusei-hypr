@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# yusei-share-audio: Echo-Free Split-Bus Audio Sharing & Mixer (PipeWire)
+# yusei-share-audio: 100% On-Demand Echo-Free Split-Bus Audio Sharing & AEC
 # ==============================================================================
-# Routes non-call media streams into the isolated virtual sink yusei_share_sink
-# ("Share Audio Output") and mixes Echo-Cancelled Mic + yusei_share_sink into
-# "Mic + Shared Audio (No Echo)", keeping caller voices strictly on the hardware
-# output sink so they can NEVER loop back or echo.
+# Virtual sinks/sources exist ONLY while actively enabled and are removed
+# completely on --off / --aec-off so normal playback always runs directly on
+# real hardware (USB DAC, speakers, Bluetooth) with its own master clock.
 # ==============================================================================
 
 set -euo pipefail
 
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
 STATE_FILE="$RUNTIME_DIR/yusei-share-audio.state"
+AEC_STATE_FILE="$RUNTIME_DIR/yusei-share-aec.state"
+
 SHARE_SINK="yusei_share_sink"
+SYS_SOURCE="yusei_system_audio_source"
 BUS_NAME="yusei_share_mix_bus"
 OUT_NODE_NAME="yusei_mic_system_share"
+AEC_SOURCE="yusei_aec_mic"
+AEC_SINK="yusei_aec_sink"
 
 notify() {
     if command -v notify-send >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
@@ -27,47 +31,69 @@ is_pid_alive() {
     [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
-is_active() {
-    [[ -f "$STATE_FILE" ]] || return 1
-    local pid_out=""
-    # shellcheck disable=SC1090
-    source "$STATE_FILE" 2>/dev/null || return 1
-    [[ -n "${PID_OUT:-}" ]] && is_pid_alive "$PID_OUT"
+sink_exists() {
+    local name="$1"
+    pactl list short sinks 2>/dev/null | awk -v n="$name" '$2 == n { found = 1 } END { exit (found ? 0 : 1) }'
+}
+
+source_exists() {
+    local name="$1"
+    pactl list short sources 2>/dev/null | awk -v n="$name" '$2 == n { found = 1 } END { exit (found ? 0 : 1) }'
+}
+
+get_sink_id() {
+    local name="$1"
+    pactl list short sinks 2>/dev/null | awk -v n="$name" '$2 == n { print $1; exit }'
 }
 
 find_hardware_sink() {
     local def=""
     def="$(pactl get-default-sink 2>/dev/null || true)"
-    if [[ -n "$def" && "$def" != yusei_* ]]; then
-        printf '%s\n' "$def"
-        return 0
+    if [[ -n "$def" && "$def" != yusei_* && "$def" != "auto_null" ]]; then
+        if sink_exists "$def"; then
+            printf '%s\n' "$def"
+            return 0
+        fi
     fi
     pactl list short sinks 2>/dev/null \
-        | awk '$2 !~ /^yusei_/ { print $2; exit }'
+        | awk '$2 !~ /^yusei_/ && $2 != "auto_null" { print $2; exit }'
 }
 
 find_hardware_source() {
     local def=""
     def="$(pactl get-default-source 2>/dev/null || true)"
     if [[ -n "$def" && "$def" != yusei_* && "$def" != *.monitor ]]; then
-        printf '%s\n' "$def"
-        return 0
+        if source_exists "$def"; then
+            printf '%s\n' "$def"
+            return 0
+        fi
     fi
     pactl list short sources 2>/dev/null \
         | awk '$2 !~ /^yusei_/ && $2 !~ /\.monitor$/ { print $2; exit }'
 }
 
 find_best_mic_source() {
-    if pactl list short sources 2>/dev/null | awk '{print $2}' | grep -qx "yusei_aec_mic"; then
-        printf '%s\n' "yusei_aec_mic"
+    if source_exists "$AEC_SOURCE"; then
+        printf '%s\n' "$AEC_SOURCE"
         return 0
     fi
     find_hardware_source
 }
 
-get_sink_id() {
-    local name="$1"
-    pactl list short sinks 2>/dev/null | awk -v n="$name" '$2 == n { print $1; exit }'
+is_mixer_active() {
+    [[ -f "$STATE_FILE" ]] || return 1
+    local PID_OUT=""
+    # shellcheck disable=SC1090
+    source "$STATE_FILE" 2>/dev/null || return 1
+    [[ -n "${PID_OUT:-}" ]] && is_pid_alive "$PID_OUT"
+}
+
+is_bus_active() {
+    sink_exists "$SHARE_SINK"
+}
+
+is_aec_active() {
+    source_exists "$AEC_SOURCE"
 }
 
 unload_stale_bus() {
@@ -87,6 +113,73 @@ restore_share_sink_inputs() {
     while read -r sid; do
         [[ -n "$sid" ]] && pactl move-sink-input "$sid" "$target_sink" 2>/dev/null || true
     done < <(pactl list short sink-inputs 2>/dev/null | awk -v s="$share_id" '$2 == s { print $1 }')
+}
+
+count_share_sink_inputs() {
+    local share_id
+    share_id="$(get_sink_id "$SHARE_SINK" || true)"
+    if [[ -z "$share_id" ]]; then
+        echo "0"
+        return 0
+    fi
+    pactl list short sink-inputs 2>/dev/null \
+        | awk -v s="$share_id" '$2 == s { c++ } END { print c + 0 }'
+}
+
+ensure_share_bus() {
+    local orig_sink="${1:-}"
+    local orig_source="${2:-}"
+    if [[ -z "$orig_sink" ]]; then
+        orig_sink="$(find_hardware_sink || true)"
+    fi
+    if [[ -z "$orig_source" ]]; then
+        orig_source="$(pactl get-default-source 2>/dev/null || true)"
+    fi
+
+    local pid_share_sink="" pid_sys_src=""
+    if ! is_bus_active; then
+        setsid -f pw-loopback \
+            --capture-props="node.name=$SHARE_SINK node.description=\"Share Audio Output\" media.class=Audio/Sink priority.driver=50 priority.session=50 audio.position=[FL,FR]" \
+            --playback-props="node.name=yusei_share_sink_playback node.description=\"Share Audio Playback\" node.passive=true audio.position=[FL,FR]" \
+            </dev/null >/dev/null 2>&1 &
+        for _ in $(seq 1 20); do
+            if sink_exists "$SHARE_SINK"; then
+                break
+            fi
+            sleep 0.1
+        done
+        pid_share_sink="$(pgrep -n -f "node.name=$SHARE_SINK " || pgrep -n -f "node.name=$SHARE_SINK" || true)"
+    fi
+
+    if ! source_exists "$SYS_SOURCE"; then
+        setsid -f pw-loopback \
+            --capture-props="node.name=yusei_system_audio_capture node.description=\"Shared App Audio Capture\" target.object=$SHARE_SINK stream.capture.sink=true node.passive=true audio.position=[FL,FR]" \
+            --playback-props="node.name=$SYS_SOURCE node.description=\"Shared App Audio (No Echo)\" media.class=Audio/Source priority.driver=50 priority.session=50 audio.position=[FL,FR]" \
+            </dev/null >/dev/null 2>&1 &
+        for _ in $(seq 1 20); do
+            if source_exists "$SYS_SOURCE"; then
+                break
+            fi
+            sleep 0.1
+        done
+        pid_sys_src="$(pgrep -n -f "node.name=yusei_system_audio_capture" || true)"
+    fi
+
+    # Immediately re-assert hardware defaults so virtual nodes never hijack defaults
+    if [[ -n "$orig_sink" && "$orig_sink" != yusei_* && "$orig_sink" != "auto_null" ]]; then
+        pactl set-default-sink "$orig_sink" 2>/dev/null || true
+    fi
+    if [[ -n "$orig_source" && "$orig_source" != "$SYS_SOURCE" && "$orig_source" != "$OUT_NODE_NAME" ]]; then
+        pactl set-default-source "$orig_source" 2>/dev/null || true
+    fi
+
+    if ! sink_exists "$SHARE_SINK"; then
+        echo "Error: failed to create on-demand $SHARE_SINK." >&2
+        return 1
+    fi
+
+    PID_SHARE_SINK="$pid_share_sink"
+    PID_SYS_SRC="$pid_sys_src"
 }
 
 auto_route_non_call_streams() {
@@ -124,12 +217,17 @@ def parse_blocks(cmd, header_prefix):
         blocks.append(cur)
     return blocks
 
-# Identify active call PIDs generically from non-yusei recording streams
+# Identify active call PIDs generically from real (non-monitor) recording streams
 call_pids = set()
 for blk in parse_blocks(["pactl", "list", "source-outputs"], "Source Output #"):
-    node = blk["props"].get("node.name", "")
-    pid = blk["props"].get("application.process.id", "")
+    props = blk["props"]
+    node = props.get("node.name", "")
+    pid = props.get("application.process.id", "")
     if node.startswith("yusei_") or not pid:
+        continue
+    if props.get("stream.monitor", "").lower() == "true":
+        continue
+    if props.get("media.name", "") == "Peak detect":
         continue
     call_pids.add(pid)
 
@@ -154,43 +252,74 @@ PYEOF
 
 cmd_off() {
     local had_state=false
+    local had_bus=false
     local orig_sink=""
+    local saved_mod=""
+    local p
+
+    if is_bus_active || source_exists "$SYS_SOURCE" || source_exists "$OUT_NODE_NAME"; then
+        had_bus=true
+    fi
+
     if [[ -f "$STATE_FILE" ]]; then
         had_state=true
+        local PID_MIC="" PID_SYS="" PID_OUT="" PID_SYS_SRC="" PID_SHARE_SINK="" ORIG_SINK="" MOD_ID=""
         # shellcheck disable=SC1090
         source "$STATE_FILE" 2>/dev/null || true
         orig_sink="${ORIG_SINK:-}"
-        local p
-        for p in "${PID_MIC:-}" "${PID_SYS:-}" "${PID_OUT:-}"; do
+        saved_mod="${MOD_ID:-}"
+    fi
+
+    # Prefer the currently alive hardware sink first (handles hot-unplugged USB DAC safely)
+    local restore_sink=""
+    restore_sink="$(find_hardware_sink || true)"
+    if [[ -z "$restore_sink" && -n "$orig_sink" && "$orig_sink" != yusei_* && "$orig_sink" != "auto_null" ]]; then
+        if sink_exists "$orig_sink"; then
+            restore_sink="$orig_sink"
+        fi
+    fi
+
+    # Move ALL playback streams off yusei_share_sink BEFORE tearing down virtual nodes
+    if [[ -n "$restore_sink" ]]; then
+        restore_share_sink_inputs "$restore_sink"
+    fi
+
+    if [[ "$had_state" == "true" ]]; then
+        for p in "${PID_MIC:-}" "${PID_SYS:-}" "${PID_OUT:-}" "${PID_SYS_SRC:-}" "${PID_SHARE_SINK:-}"; do
             if [[ -n "$p" ]] && is_pid_alive "$p"; then
                 kill "$p" 2>/dev/null || true
             fi
         done
-        if [[ -n "${MOD_ID:-}" ]]; then
-            pactl unload-module "$MOD_ID" 2>/dev/null || true
+        if [[ -n "$saved_mod" ]]; then
+            pactl unload-module "$saved_mod" 2>/dev/null || true
         fi
         rm -f "$STATE_FILE"
     fi
+
     unload_stale_bus
     pkill -f "node.name=$OUT_NODE_NAME" 2>/dev/null || true
     pkill -f "node.name=yusei_mix_" 2>/dev/null || true
+    pkill -f "node.name=yusei_system_audio_" 2>/dev/null || true
+    pkill -f "node.name=$SHARE_SINK" 2>/dev/null || true
 
-    local restore_sink="$orig_sink"
-    if [[ -z "$restore_sink" || "$restore_sink" == yusei_* ]]; then
-        restore_sink="$(find_hardware_sink || true)"
+    if [[ -n "$restore_sink" ]]; then
+        local cur_def=""
+        cur_def="$(pactl get-default-sink 2>/dev/null || true)"
+        if [[ -z "$cur_def" || "$cur_def" == yusei_* || "$cur_def" == "auto_null" ]]; then
+            pactl set-default-sink "$restore_sink" 2>/dev/null || true
+        fi
     fi
-    restore_share_sink_inputs "$restore_sink"
 
-    if [[ "$had_state" == "true" ]]; then
+    if [[ "$had_state" == "true" || "$had_bus" == "true" ]]; then
         echo "Mic + Shared Audio (No Echo) disabled."
-        notify "Chia sẻ âm thanh" "Đã tắt trộn âm thanh và trả các app về loa mặc định."
+        notify "Chia sẻ âm thanh" "Đã tắt trộn âm thanh và trả toàn bộ app về loa thật."
     else
         echo "inactive"
     fi
 }
 
 cmd_on() {
-    if is_active; then
+    if is_mixer_active; then
         echo "active"
         return 0
     fi
@@ -200,15 +329,11 @@ cmd_on() {
         return 1
     fi
 
-    if ! pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -qx "$SHARE_SINK"; then
-        echo "Error: $SHARE_SINK not found. Restart PipeWire to load 90-yusei-screen-audio.conf." >&2
-        return 1
-    fi
-
     # Clean any partial residue first
     cmd_off >/dev/null 2>&1 || true
 
     local orig_sink orig_source mic_source mod_id moved_inputs
+    local PID_SHARE_SINK="" PID_SYS_SRC=""
     orig_sink="$(find_hardware_sink || true)"
     orig_source="$(pactl get-default-source 2>/dev/null || true)"
     mic_source="$(find_best_mic_source || true)"
@@ -217,6 +342,9 @@ cmd_on() {
         echo "Warning: no microphone found; mixing shared app audio only." >&2
     fi
 
+    # Create on-demand split-bus virtual sink & capture source
+    ensure_share_bus "$orig_sink" "$orig_source"
+
     # Route non-call playback streams into isolated Share Audio Output
     moved_inputs="$(auto_route_non_call_streams 2>/dev/null || true)"
 
@@ -224,11 +352,11 @@ cmd_on() {
         "sink_name=$BUS_NAME" \
         "sink_properties=device.description=Yusei_Share_Mix_Internal priority.session=50 priority.driver=50")"
 
-    # Guarantee defaults stay untouched
+    # Guarantee defaults stay on real hardware
     if [[ -n "$orig_sink" && "$orig_sink" != "$BUS_NAME" ]]; then
         pactl set-default-sink "$orig_sink" 2>/dev/null || true
     fi
-    if [[ -n "$orig_source" && "$orig_source" != "$OUT_NODE_NAME" ]]; then
+    if [[ -n "$orig_source" && "$orig_source" != "$OUT_NODE_NAME" && "$orig_source" != "$SYS_SOURCE" ]]; then
         pactl set-default-source "$orig_source" 2>/dev/null || true
     fi
 
@@ -243,7 +371,7 @@ cmd_on() {
         pid_mic="$(pgrep -n -f 'node.name=yusei_mix_mic_cap' || true)"
     fi
 
-    # Capture ONLY from isolated yusei_share_sink (never the hardware sink -> 0% caller echo)
+    # Capture ONLY from isolated yusei_share_sink (never hardware sink -> 0% caller echo)
     setsid -f pw-loopback \
         --capture-props="node.name=yusei_mix_sys_cap target.object=$SHARE_SINK stream.capture.sink=true node.passive=true audio.position=[FL,FR]" \
         --playback-props="node.name=yusei_mix_sys_play target.object=$BUS_NAME node.passive=true audio.position=[FL,FR]" \
@@ -253,7 +381,7 @@ cmd_on() {
 
     setsid -f pw-loopback \
         --capture-props="node.name=yusei_mix_out_cap target.object=$BUS_NAME stream.capture.sink=true node.passive=true audio.position=[FL,FR]" \
-        --playback-props="node.name=$OUT_NODE_NAME node.description=\"Mic + Shared Audio (No Echo)\" media.class=Audio/Source priority.driver=100 priority.session=100 audio.position=[FL,FR]" \
+        --playback-props="node.name=$OUT_NODE_NAME node.description=\"Mic + Shared Audio (No Echo)\" media.class=Audio/Source priority.driver=50 priority.session=50 audio.position=[FL,FR]" \
         </dev/null >/dev/null 2>&1 &
     sleep 0.25
     pid_out="$(pgrep -n -f "node.name=$OUT_NODE_NAME" || true)"
@@ -261,13 +389,15 @@ cmd_on() {
     if [[ -n "$orig_sink" && "$orig_sink" != "$BUS_NAME" ]]; then
         pactl set-default-sink "$orig_sink" 2>/dev/null || true
     fi
-    if [[ -n "$orig_source" && "$orig_source" != "$OUT_NODE_NAME" ]]; then
+    if [[ -n "$orig_source" && "$orig_source" != "$OUT_NODE_NAME" && "$orig_source" != "$SYS_SOURCE" ]]; then
         pactl set-default-source "$orig_source" 2>/dev/null || true
     fi
 
     mkdir -p "$RUNTIME_DIR"
     cat > "$STATE_FILE" <<EOF
 MOD_ID=$mod_id
+PID_SHARE_SINK=$PID_SHARE_SINK
+PID_SYS_SRC=$PID_SYS_SRC
 PID_MIC=$pid_mic
 PID_SYS=$pid_sys
 PID_OUT=$pid_out
@@ -290,15 +420,67 @@ cmd_pick() {
         echo "Error: rofi is required for --pick." >&2
         return 1
     fi
-    local hw_sink share_id
+
+    local hw_sink=""
     hw_sink="$(find_hardware_sink || true)"
+
+    # Inspect playing streams first so we don't spawn virtual sinks unnecessarily
+    local stream_list=""
+    stream_list="$(python3 - << 'PYEOF'
+import re, subprocess
+out = subprocess.run(["pactl", "list", "sink-inputs"], capture_output=True, text=True).stdout
+cur = None
+found = 0
+for line in out.splitlines():
+    if line.startswith("Sink Input #"):
+        if cur is not None and not cur.get("node", "").startswith("yusei_"):
+            found += 1
+        cur = {"node": ""}
+        continue
+    if cur is None:
+        continue
+    s = line.strip()
+    if s.startswith("node.name = "):
+        cur["node"] = s.split(" = ", 1)[1].strip().strip('"')
+if cur is not None and not cur.get("node", "").startswith("yusei_"):
+    found += 1
+print(found)
+PYEOF
+)"
+    if [[ "${stream_list:-0}" -eq 0 ]]; then
+        notify "Chia sẻ âm thanh" "Hiện chưa có ứng dụng/tab nào đang phát âm thanh."
+        return 0
+    fi
+
+    local created_bus=false
+    if ! is_bus_active; then
+        local orig_source=""
+        local PID_SHARE_SINK="" PID_SYS_SRC=""
+        orig_source="$(pactl get-default-source 2>/dev/null || true)"
+        ensure_share_bus "$hw_sink" "$orig_source"
+        created_bus=true
+        mkdir -p "$RUNTIME_DIR"
+        cat > "$STATE_FILE" <<EOF
+MOD_ID=
+PID_SHARE_SINK=$PID_SHARE_SINK
+PID_SYS_SRC=$PID_SYS_SRC
+PID_MIC=
+PID_SYS=
+PID_OUT=
+ORIG_SINK=$hw_sink
+MOVED_INPUTS=""
+EOF
+    fi
+
+    local share_id=""
     share_id="$(get_sink_id "$SHARE_SINK" || true)"
     if [[ -z "$share_id" ]]; then
-        echo "Error: $SHARE_SINK not found." >&2
+        echo "Error: $SHARE_SINK not available." >&2
         return 1
     fi
 
-    python3 - "$SHARE_SINK" "$share_id" "$hw_sink" << 'PYEOF'
+    local action_rc=0
+    python3 - "$SHARE_SINK" "$share_id" "$hw_sink" << 'PYEOF' || action_rc=$?
 import re
 import subprocess
 import sys
@@ -347,7 +529,7 @@ if not rows:
         "-u", "low", "-t", "3500",
         "Chia sẻ âm thanh", "Hiện chưa có ứng dụng/tab nào đang phát âm thanh."
     ], check=False)
-    sys.exit(0)
+    sys.exit(2)
 
 sel = subprocess.run(
     ["rofi", "-dmenu", "-i", "-p", "Chia sẻ âm thanh (không vọng)"],
@@ -357,7 +539,7 @@ sel = subprocess.run(
 ).stdout.strip()
 
 if not sel or sel not in mapping:
-    sys.exit(0)
+    sys.exit(2)
 
 sid, in_share, app = mapping[sel]
 if in_share:
@@ -373,6 +555,103 @@ subprocess.run([
     "-u", "low", "-t", "3500", "Chia sẻ âm thanh", msg
 ], check=False)
 PYEOF
+
+    # Auto-clean virtual sink if nothing is using it and the mixer is not active
+    if ! is_mixer_active; then
+        local remaining
+        remaining="$(count_share_sink_inputs)"
+        if [[ "$remaining" -eq 0 && ( "$created_bus" == "true" || "$action_rc" -eq 0 ) ]]; then
+            cmd_off >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+cmd_aec_off() {
+    local had_aec=false
+    local saved_mod=""
+    if [[ -f "$AEC_STATE_FILE" ]]; then
+        had_aec=true
+        local AEC_MOD_ID=""
+        # shellcheck disable=SC1090
+        source "$AEC_STATE_FILE" 2>/dev/null || true
+        saved_mod="${AEC_MOD_ID:-}"
+        rm -f "$AEC_STATE_FILE"
+    fi
+    if [[ -n "$saved_mod" ]]; then
+        pactl unload-module "$saved_mod" 2>/dev/null || true
+    fi
+    local mid
+    while read -r mid; do
+        if [[ -n "$mid" ]]; then
+            pactl unload-module "$mid" 2>/dev/null || true
+            had_aec=true
+        fi
+    done < <(pactl list short modules 2>/dev/null | awk -v s="source_name=$AEC_SOURCE" 'index($0, s) > 0 { print $1 }')
+
+    local cur_src="" hw_src=""
+    cur_src="$(pactl get-default-source 2>/dev/null || true)"
+    if [[ "$cur_src" == "$AEC_SOURCE" ]]; then
+        hw_src="$(find_hardware_source || true)"
+        [[ -n "$hw_src" ]] && pactl set-default-source "$hw_src" 2>/dev/null || true
+    fi
+
+    if [[ "$had_aec" == "true" ]]; then
+        echo "On-demand AEC disabled."
+        notify "Lọc vọng micro (AEC)" "Đã tắt lọc vọng PipeWire và trả micro về phần cứng."
+    else
+        echo "inactive"
+    fi
+}
+
+cmd_aec_on() {
+    if is_aec_active; then
+        echo "active"
+        return 0
+    fi
+    if ! command -v pactl >/dev/null 2>&1; then
+        echo "Error: pactl is required." >&2
+        return 1
+    fi
+
+    local orig_sink="" orig_source="" aec_mod=""
+    orig_sink="$(find_hardware_sink || true)"
+    orig_source="$(find_hardware_source || true)"
+
+    local args=(
+        "module-echo-cancel"
+        "aec_method=webrtc"
+        "source_name=$AEC_SOURCE"
+        "sink_name=$AEC_SINK"
+        "source_properties=device.description=Echo-Cancelled_Microphone"
+        "sink_properties=device.description=Echo-Cancel_Reference"
+    )
+    if [[ -n "$orig_sink" ]]; then
+        args+=("sink_master=$orig_sink")
+    fi
+    if [[ -n "$orig_source" ]]; then
+        args+=("source_master=$orig_source")
+    fi
+
+    aec_mod="$(pactl load-module "${args[@]}" 2>&1)" || {
+        echo "Error: failed to load module-echo-cancel: $aec_mod" >&2
+        return 1
+    }
+
+    # Preserve hardware output as default sink so normal playback is never hijacked
+    if [[ -n "$orig_sink" ]]; then
+        pactl set-default-sink "$orig_sink" 2>/dev/null || true
+    fi
+    if [[ -n "$orig_source" ]]; then
+        pactl set-default-source "$orig_source" 2>/dev/null || true
+    fi
+
+    mkdir -p "$RUNTIME_DIR"
+    cat > "$AEC_STATE_FILE" <<EOF
+AEC_MOD_ID=$aec_mod
+EOF
+
+    echo "On-demand AEC enabled."
+    notify "Lọc vọng micro (AEC)" "Đã bật 'Echo-Cancelled Microphone' tạm thời. Hãy tắt sau cuộc gọi."
 }
 
 case "${1:---status}" in
@@ -383,7 +662,7 @@ case "${1:---status}" in
         cmd_off
         ;;
     --toggle)
-        if is_active; then
+        if is_mixer_active || is_bus_active; then
             cmd_off
         else
             cmd_on
@@ -393,17 +672,37 @@ case "${1:---status}" in
         cmd_pick
         ;;
     --status)
-        if is_active; then
+        if is_mixer_active || is_bus_active; then
+            echo "active"
+        else
+            echo "inactive"
+        fi
+        ;;
+    --aec-on)
+        cmd_aec_on
+        ;;
+    --aec-off)
+        cmd_aec_off
+        ;;
+    --aec-toggle)
+        if is_aec_active; then
+            cmd_aec_off
+        else
+            cmd_aec_on
+        fi
+        ;;
+    --aec-status)
+        if is_aec_active; then
             echo "active"
         else
             echo "inactive"
         fi
         ;;
     -h|--help)
-        echo "Usage: $(basename "$0") --on | --off | --toggle | --pick | --status"
+        echo "Usage: $(basename "$0") [--on|--off|--toggle|--pick|--status|--aec-on|--aec-off|--aec-toggle|--aec-status]"
         ;;
     *)
-        echo "Usage: $(basename "$0") --on | --off | --toggle | --pick | --status" >&2
-        exit 2
+        echo "Usage: $(basename "$0") [--on|--off|--toggle|--pick|--status|--aec-on|--aec-off|--aec-toggle|--aec-status]" >&2
+        exit 1
         ;;
 esac

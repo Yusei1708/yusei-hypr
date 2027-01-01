@@ -279,12 +279,16 @@ else
 fi
 
 MISSING_PORTAL_DROPINS=()
-[ -f "$CONFIG_HOME/systemd/user/xdg-desktop-portal-hyprland.service.d/10-yusei-pipewire.conf" ] || MISSING_PORTAL_DROPINS+=("xdph")
-[ -f "$CONFIG_HOME/systemd/user/xdg-desktop-portal.service.d/10-yusei-pipewire.conf" ] || MISSING_PORTAL_DROPINS+=("xdp")
-if [ ${#MISSING_PORTAL_DROPINS[@]} -eq 0 ]; then
-    report_item "Desktop Portal" "PipeWire Coupling" "OK" "Đã triển khai drop-in PartOf=pipewire.service (xdph & xdp)"
-else
+XDPH_DROPIN="$CONFIG_HOME/systemd/user/xdg-desktop-portal-hyprland.service.d/10-yusei-pipewire.conf"
+XDP_DROPIN="$CONFIG_HOME/systemd/user/xdg-desktop-portal.service.d/10-yusei-pipewire.conf"
+[ -f "$XDPH_DROPIN" ] || MISSING_PORTAL_DROPINS+=("xdph")
+[ -f "$XDP_DROPIN" ] || MISSING_PORTAL_DROPINS+=("xdp")
+if [ ${#MISSING_PORTAL_DROPINS[@]} -ne 0 ]; then
     report_item "Desktop Portal" "PipeWire Coupling" "WARN" "Thiếu drop-in 10-yusei-pipewire.conf cho: ${MISSING_PORTAL_DROPINS[*]}"
+elif ! grep -q '^PartOf=pipewire\.service' "$XDPH_DROPIN" 2>/dev/null || ! grep -q '^Environment="PATH=' "$XDPH_DROPIN" 2>/dev/null; then
+    report_item "Desktop Portal" "PipeWire Coupling" "WARN" "Drop-in xdph thiếu PartOf=pipewire.service hoặc Environment=PATH"
+else
+    report_item "Desktop Portal" "PipeWire Coupling" "OK" "Đã triển khai drop-in PartOf=pipewire.service + PATH (xdph & xdp)"
 fi
 
 # 5b. Kiểm tra hạ tầng mở URI / ứng dụng ngoài (yusei-mime-sync + xdg-open wrapper)
@@ -314,28 +318,33 @@ else
 fi
 
 SHARE_AUDIO_WARNS=()
-[ -f "$CONFIG_HOME/pipewire/pipewire.conf.d/60-yusei-echo-cancel.conf" ] || SHARE_AUDIO_WARNS+=("60-yusei-echo-cancel.conf")
-[ -f "$CONFIG_HOME/pipewire/pipewire.conf.d/90-yusei-screen-audio.conf" ] || SHARE_AUDIO_WARNS+=("90-yusei-screen-audio.conf")
+for legacy_pw in "60-yusei-echo-cancel.conf" "90-yusei-screen-audio.conf"; do
+    if [ -e "$CONFIG_HOME/pipewire/pipewire.conf.d/$legacy_pw" ] || [ -L "$CONFIG_HOME/pipewire/pipewire.conf.d/$legacy_pw" ]; then
+        SHARE_AUDIO_WARNS+=("còn drop-in cũ $legacy_pw (gây cướp clock USB DAC/loa)")
+    fi
+done
 [ -x "$HOME/.local/bin/yusei-share-audio" ] || SHARE_AUDIO_WARNS+=("yusei-share-audio")
+[ -x "$HOME/.local/bin/yusei-share-menu" ] || SHARE_AUDIO_WARNS+=("yusei-share-menu")
 if [ -f "$CONFIG_HOME/chrome-flags.conf" ]; then
     grep -q "PulseaudioLoopbackForScreenShare" "$CONFIG_HOME/chrome-flags.conf" 2>/dev/null || SHARE_AUDIO_WARNS+=("chrome-flags.conf thiếu PulseaudioLoopbackForScreenShare")
     grep -q "ChromeWideEchoCancellation" "$CONFIG_HOME/chrome-flags.conf" 2>/dev/null || SHARE_AUDIO_WARNS+=("chrome-flags.conf thiếu ChromeWideEchoCancellation")
 fi
 if [ "$DRY_RUN" != "true" ] && command -v pactl &>/dev/null && pactl info &>/dev/null; then
-    pactl list short sources 2>/dev/null | grep -q "yusei_aec_mic" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_aec_mic trong PipeWire")
-    pactl list short sources 2>/dev/null | grep -q "yusei_system_audio_source" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_system_audio_source trong PipeWire")
-    pactl list short sinks 2>/dev/null | grep -q "yusei_share_sink" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_share_sink trong PipeWire")
-    if command -v pw-link &>/dev/null; then
-        cap_links="$(pw-link -l 2>/dev/null | awk '/^yusei_system_audio_capture:/{in_b=1; next} /^[^ \t]/{in_b=0} in_b{print}')"
-        if [ -n "$cap_links" ] && echo "$cap_links" | grep -q 'alsa_output\.'; then
-            SHARE_AUDIO_WARNS+=("yusei_system_audio_capture đang nối nhầm vào monitor loa thật!")
-        fi
+    DEF_SINK="$(pactl get-default-sink 2>/dev/null || true)"
+    DEF_SRC="$(pactl get-default-source 2>/dev/null || true)"
+    if [[ -z "$DEF_SINK" || "$DEF_SINK" == yusei_* || "$DEF_SINK" == "auto_null" ]]; then
+        SHARE_AUDIO_WARNS+=("default sink không phải thiết bị phần cứng (${DEF_SINK:-empty})")
+    fi
+    if [[ "$DEF_SRC" == "yusei_share_sink.monitor" || "$DEF_SRC" == yusei_system_audio_* || "$DEF_SRC" == "yusei_mic_system_share" ]]; then
+        SHARE_AUDIO_WARNS+=("default source đang kẹt ở node chia sẻ ảo ($DEF_SRC)")
+    elif [[ "$DEF_SRC" == "yusei_aec_mic" ]] && ! pactl list short sources 2>/dev/null | awk '{print $2}' | grep -qx "yusei_aec_mic"; then
+        SHARE_AUDIO_WARNS+=("default source kẹt ở node AEC cũ không còn tồn tại (yusei_aec_mic)")
     fi
 fi
 if [ ${#SHARE_AUDIO_WARNS[@]} -eq 0 ]; then
-    report_item "Screen Share" "System Audio & Flags" "OK" "WebRTC AEC, split-bus no-echo sink/source & Chrome loopback flags sẵn sàng"
+    report_item "Screen Share" "System Audio & Flags" "OK" "Đầu ra phần cứng sạch, split-bus/AEC on-demand & Chrome flags sẵn sàng"
 else
-    report_item "Screen Share" "System Audio & Flags" "WARN" "Thiếu: ${SHARE_AUDIO_WARNS[*]}"
+    report_item "Screen Share" "System Audio & Flags" "WARN" "Vấn đề: ${SHARE_AUDIO_WARNS[*]}"
 fi
 
 # 6. Kiểm tra Font & Bộ gõ tiếng Việt (Fcitx5)
