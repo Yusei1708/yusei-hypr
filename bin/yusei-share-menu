@@ -19,15 +19,16 @@ if [[ -x "$HOME/.local/bin/yusei-share-audio" ]]; then
 fi
 
 if [[ "$AUDIO_STATE" == "active" ]]; then
-    AUDIO_OPT="Tắt trộn âm thanh: Mic + System Audio (Đang bật)"
+    AUDIO_OPT="Tắt trộn âm thanh không vọng: Mic + Shared Audio (Đang bật)"
 else
-    AUDIO_OPT="Bật trộn âm thanh: Mic + System Audio (Đang tắt)"
+    AUDIO_OPT="Bật trộn âm thanh không vọng: Mic + Shared Audio (Đang tắt)"
 fi
 
+PICK_APP_OPT="Chọn app/tab phát vào luồng chia sẻ (không vọng tiếng gọi)"
 RESET_OPT="Đặt lại nguồn màn hình đã nhớ (${PICKER_STATUS})"
 VOL_OPT="Mở điều khiển âm lượng (pavucontrol)"
 
-CHOICE="$(printf '%s\n%s\n%s\n' "$RESET_OPT" "$AUDIO_OPT" "$VOL_OPT" | rofi -dmenu -i -p "Screen Share" || true)"
+CHOICE="$(printf '%s\n%s\n%s\n%s\n' "$RESET_OPT" "$AUDIO_OPT" "$PICK_APP_OPT" "$VOL_OPT" | rofi -dmenu -i -p "Screen Share" || true)"
 
 case "$CHOICE" in
     "$RESET_OPT")
@@ -35,6 +36,9 @@ case "$CHOICE" in
         ;;
     "$AUDIO_OPT")
         exec "$HOME/.local/bin/yusei-share-audio" --toggle
+        ;;
+    "$PICK_APP_OPT")
+        exec "$HOME/.local/bin/yusei-share-audio" --pick
         ;;
     "$VOL_OPT")
         exec pavucontrol

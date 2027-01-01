@@ -293,18 +293,20 @@ else
 fi
 
 SHARE_AUDIO_WARNS=()
+[ -f "$CONFIG_HOME/pipewire/pipewire.conf.d/60-yusei-echo-cancel.conf" ] || SHARE_AUDIO_WARNS+=("60-yusei-echo-cancel.conf")
 [ -f "$CONFIG_HOME/pipewire/pipewire.conf.d/90-yusei-screen-audio.conf" ] || SHARE_AUDIO_WARNS+=("90-yusei-screen-audio.conf")
 [ -x "$HOME/.local/bin/yusei-share-audio" ] || SHARE_AUDIO_WARNS+=("yusei-share-audio")
-if [ -f "$CONFIG_HOME/chrome-flags.conf" ] && ! grep -q "PulseaudioLoopbackForScreenShare" "$CONFIG_HOME/chrome-flags.conf" 2>/dev/null; then
-    SHARE_AUDIO_WARNS+=("chrome-flags.conf thiếu PulseaudioLoopbackForScreenShare")
+if [ -f "$CONFIG_HOME/chrome-flags.conf" ]; then
+    grep -q "PulseaudioLoopbackForScreenShare" "$CONFIG_HOME/chrome-flags.conf" 2>/dev/null || SHARE_AUDIO_WARNS+=("chrome-flags.conf thiếu PulseaudioLoopbackForScreenShare")
+    grep -q "ChromeWideEchoCancellation" "$CONFIG_HOME/chrome-flags.conf" 2>/dev/null || SHARE_AUDIO_WARNS+=("chrome-flags.conf thiếu ChromeWideEchoCancellation")
 fi
 if [ "$DRY_RUN" != "true" ] && command -v pactl &>/dev/null && pactl info &>/dev/null; then
-    if ! pactl list short sources 2>/dev/null | grep -q "yusei_system_audio_source"; then
-        SHARE_AUDIO_WARNS+=("chưa nạp yusei_system_audio_source trong PipeWire")
-    fi
+    pactl list short sources 2>/dev/null | grep -q "yusei_aec_mic" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_aec_mic trong PipeWire")
+    pactl list short sources 2>/dev/null | grep -q "yusei_system_audio_source" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_system_audio_source trong PipeWire")
+    pactl list short sinks 2>/dev/null | grep -q "yusei_share_sink" || SHARE_AUDIO_WARNS+=("chưa nạp yusei_share_sink trong PipeWire")
 fi
 if [ ${#SHARE_AUDIO_WARNS[@]} -eq 0 ]; then
-    report_item "Screen Share" "System Audio & Flags" "OK" "PipeWire virtual source, yusei-share-audio & loopback flags sẵn sàng"
+    report_item "Screen Share" "System Audio & Flags" "OK" "WebRTC AEC, split-bus no-echo sink/source & Chrome loopback flags sẵn sàng"
 else
     report_item "Screen Share" "System Audio & Flags" "WARN" "Thiếu: ${SHARE_AUDIO_WARNS[*]}"
 fi

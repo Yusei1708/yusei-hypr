@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# yusei-share-audio: On-demand Mic + System Audio Virtual Input Mixer (PipeWire)
+# yusei-share-audio: Echo-Free Split-Bus Audio Sharing & Mixer (PipeWire)
 # ==============================================================================
-# Creates a temporary virtual Audio/Source ("Mic + System Audio (Share)") that
-# mixes the current hardware microphone and default desktop output. Useful for
-# any app/website that cannot attach system audio natively to screen sharing.
+# Routes non-call media streams into the isolated virtual sink yusei_share_sink
+# ("Share Audio Output") and mixes Echo-Cancelled Mic + yusei_share_sink into
+# "Mic + Shared Audio (No Echo)", keeping caller voices strictly on the hardware
+# output sink so they can NEVER loop back or echo.
 # ==============================================================================
 
 set -euo pipefail
 
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
 STATE_FILE="$RUNTIME_DIR/yusei-share-audio.state"
+SHARE_SINK="yusei_share_sink"
 BUS_NAME="yusei_share_mix_bus"
 OUT_NODE_NAME="yusei_mic_system_share"
 
@@ -33,6 +35,17 @@ is_active() {
     [[ -n "${PID_OUT:-}" ]] && is_pid_alive "$PID_OUT"
 }
 
+find_hardware_sink() {
+    local def=""
+    def="$(pactl get-default-sink 2>/dev/null || true)"
+    if [[ -n "$def" && "$def" != yusei_* ]]; then
+        printf '%s\n' "$def"
+        return 0
+    fi
+    pactl list short sinks 2>/dev/null \
+        | awk '$2 !~ /^yusei_/ { print $2; exit }'
+}
+
 find_hardware_source() {
     local def=""
     def="$(pactl get-default-source 2>/dev/null || true)"
@@ -44,6 +57,19 @@ find_hardware_source() {
         | awk '$2 !~ /^yusei_/ && $2 !~ /\.monitor$/ { print $2; exit }'
 }
 
+find_best_mic_source() {
+    if pactl list short sources 2>/dev/null | awk '{print $2}' | grep -qx "yusei_aec_mic"; then
+        printf '%s\n' "yusei_aec_mic"
+        return 0
+    fi
+    find_hardware_source
+}
+
+get_sink_id() {
+    local name="$1"
+    pactl list short sinks 2>/dev/null | awk -v n="$name" '$2 == n { print $1; exit }'
+}
+
 unload_stale_bus() {
     local mid
     while read -r mid; do
@@ -51,12 +77,89 @@ unload_stale_bus() {
     done < <(pactl list short modules 2>/dev/null | awk -v b="sink_name=$BUS_NAME" 'index($0, b) > 0 { print $1 }')
 }
 
+restore_share_sink_inputs() {
+    local target_sink="$1"
+    [[ -n "$target_sink" ]] || return 0
+    local share_id
+    share_id="$(get_sink_id "$SHARE_SINK" || true)"
+    [[ -n "$share_id" ]] || return 0
+    local sid
+    while read -r sid; do
+        [[ -n "$sid" ]] && pactl move-sink-input "$sid" "$target_sink" 2>/dev/null || true
+    done < <(pactl list short sink-inputs 2>/dev/null | awk -v s="$share_id" '$2 == s { print $1 }')
+}
+
+auto_route_non_call_streams() {
+    local share_id
+    share_id="$(get_sink_id "$SHARE_SINK" || true)"
+    [[ -n "$share_id" ]] || return 0
+
+    python3 - "$SHARE_SINK" "$share_id" << 'PYEOF'
+import re
+import subprocess
+import sys
+
+share_sink, share_id = sys.argv[1], sys.argv[2]
+
+def parse_blocks(cmd, header_prefix):
+    out = subprocess.run(cmd, capture_output=True, text=True).stdout
+    blocks = []
+    cur = None
+    for line in out.splitlines():
+        if line.startswith(header_prefix):
+            if cur is not None:
+                blocks.append(cur)
+            m = re.search(r"#(\d+)", line)
+            cur = {"id": m.group(1) if m else "", "sink": "", "props": {}}
+            continue
+        if cur is None:
+            continue
+        s = line.strip()
+        if s.startswith("Sink: "):
+            cur["sink"] = s.split(": ", 1)[1].strip()
+        elif " = " in s:
+            k, v = s.split(" = ", 1)
+            cur["props"][k.strip()] = v.strip().strip('"')
+    if cur is not None:
+        blocks.append(cur)
+    return blocks
+
+# Identify active call PIDs generically from non-yusei recording streams
+call_pids = set()
+for blk in parse_blocks(["pactl", "list", "source-outputs"], "Source Output #"):
+    node = blk["props"].get("node.name", "")
+    pid = blk["props"].get("application.process.id", "")
+    if node.startswith("yusei_") or not pid:
+        continue
+    call_pids.add(pid)
+
+moved = []
+for blk in parse_blocks(["pactl", "list", "sink-inputs"], "Sink Input #"):
+    sid = blk["id"]
+    node = blk["props"].get("node.name", "")
+    pid = blk["props"].get("application.process.id", "")
+    if not sid or node.startswith("yusei_"):
+        continue
+    if pid and pid in call_pids:
+        continue
+    if blk["sink"] == share_id:
+        continue
+    rc = subprocess.run(["pactl", "move-sink-input", sid, share_sink], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    if rc == 0:
+        moved.append(sid)
+
+print(" ".join(moved))
+PYEOF
+}
+
 cmd_off() {
     local had_state=false
+    local orig_sink=""
     if [[ -f "$STATE_FILE" ]]; then
         had_state=true
         # shellcheck disable=SC1090
         source "$STATE_FILE" 2>/dev/null || true
+        orig_sink="${ORIG_SINK:-}"
         local p
         for p in "${PID_MIC:-}" "${PID_SYS:-}" "${PID_OUT:-}"; do
             if [[ -n "$p" ]] && is_pid_alive "$p"; then
@@ -71,9 +174,16 @@ cmd_off() {
     unload_stale_bus
     pkill -f "node.name=$OUT_NODE_NAME" 2>/dev/null || true
     pkill -f "node.name=yusei_mix_" 2>/dev/null || true
+
+    local restore_sink="$orig_sink"
+    if [[ -z "$restore_sink" || "$restore_sink" == yusei_* ]]; then
+        restore_sink="$(find_hardware_sink || true)"
+    fi
+    restore_share_sink_inputs "$restore_sink"
+
     if [[ "$had_state" == "true" ]]; then
-        echo "Mic + System Audio (Share) disabled."
-        notify "Chia sẻ âm thanh" "Đã tắt nguồn trộn 'Mic + System Audio (Share)'."
+        echo "Mic + Shared Audio (No Echo) disabled."
+        notify "Chia sẻ âm thanh" "Đã tắt trộn âm thanh và trả các app về loa mặc định."
     else
         echo "inactive"
     fi
@@ -90,43 +200,52 @@ cmd_on() {
         return 1
     fi
 
+    if ! pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -qx "$SHARE_SINK"; then
+        echo "Error: $SHARE_SINK not found. Restart PipeWire to load 90-yusei-screen-audio.conf." >&2
+        return 1
+    fi
+
     # Clean any partial residue first
     cmd_off >/dev/null 2>&1 || true
 
-    local orig_sink orig_source hw_source mod_id
-    orig_sink="$(pactl get-default-sink 2>/dev/null || true)"
+    local orig_sink orig_source mic_source mod_id moved_inputs
+    orig_sink="$(find_hardware_sink || true)"
     orig_source="$(pactl get-default-source 2>/dev/null || true)"
-    hw_source="$(find_hardware_source || true)"
+    mic_source="$(find_best_mic_source || true)"
 
-    if [[ -z "$hw_source" ]]; then
-        echo "Warning: no hardware microphone found; mixing system audio only." >&2
+    if [[ -z "$mic_source" ]]; then
+        echo "Warning: no microphone found; mixing shared app audio only." >&2
     fi
+
+    # Route non-call playback streams into isolated Share Audio Output
+    moved_inputs="$(auto_route_non_call_streams 2>/dev/null || true)"
 
     mod_id="$(pactl load-module module-null-sink \
         "sink_name=$BUS_NAME" \
         "sink_properties=device.description=Yusei_Share_Mix_Internal priority.session=50 priority.driver=50")"
 
-    # Ensure loading the mix bus never hijacks the user's default sink/source
+    # Guarantee defaults stay untouched
     if [[ -n "$orig_sink" && "$orig_sink" != "$BUS_NAME" ]]; then
         pactl set-default-sink "$orig_sink" 2>/dev/null || true
     fi
-    if [[ -n "$orig_source" && "$orig_source" != yusei_* ]]; then
+    if [[ -n "$orig_source" && "$orig_source" != "$OUT_NODE_NAME" ]]; then
         pactl set-default-source "$orig_source" 2>/dev/null || true
     fi
 
     local pid_mic="" pid_sys="" pid_out=""
 
-    if [[ -n "$hw_source" ]]; then
+    if [[ -n "$mic_source" ]]; then
         setsid -f pw-loopback \
-            --capture-props="node.name=yusei_mix_mic_cap target.object=$hw_source node.passive=true audio.position=[FL,FR]" \
+            --capture-props="node.name=yusei_mix_mic_cap target.object=$mic_source node.passive=true audio.position=[FL,FR]" \
             --playback-props="node.name=yusei_mix_mic_play target.object=$BUS_NAME node.passive=true audio.position=[FL,FR]" \
             </dev/null >/dev/null 2>&1 &
         sleep 0.1
         pid_mic="$(pgrep -n -f 'node.name=yusei_mix_mic_cap' || true)"
     fi
 
+    # Capture ONLY from isolated yusei_share_sink (never the hardware sink -> 0% caller echo)
     setsid -f pw-loopback \
-        --capture-props="node.name=yusei_mix_sys_cap stream.capture.sink=true node.passive=true node.dont-reconnect=false audio.position=[FL,FR]" \
+        --capture-props="node.name=yusei_mix_sys_cap target.object=$SHARE_SINK stream.capture.sink=true node.passive=true audio.position=[FL,FR]" \
         --playback-props="node.name=yusei_mix_sys_play target.object=$BUS_NAME node.passive=true audio.position=[FL,FR]" \
         </dev/null >/dev/null 2>&1 &
     sleep 0.1
@@ -134,16 +253,15 @@ cmd_on() {
 
     setsid -f pw-loopback \
         --capture-props="node.name=yusei_mix_out_cap target.object=$BUS_NAME stream.capture.sink=true node.passive=true audio.position=[FL,FR]" \
-        --playback-props="node.name=$OUT_NODE_NAME node.description=\"Mic + System Audio (Share)\" media.class=Audio/Source priority.driver=100 priority.session=100 audio.position=[FL,FR]" \
+        --playback-props="node.name=$OUT_NODE_NAME node.description=\"Mic + Shared Audio (No Echo)\" media.class=Audio/Source priority.driver=100 priority.session=100 audio.position=[FL,FR]" \
         </dev/null >/dev/null 2>&1 &
     sleep 0.25
     pid_out="$(pgrep -n -f "node.name=$OUT_NODE_NAME" || true)"
 
-    # Re-confirm default sink/source stayed on hardware
     if [[ -n "$orig_sink" && "$orig_sink" != "$BUS_NAME" ]]; then
         pactl set-default-sink "$orig_sink" 2>/dev/null || true
     fi
-    if [[ -n "$orig_source" && "$orig_source" != yusei_* ]]; then
+    if [[ -n "$orig_source" && "$orig_source" != "$OUT_NODE_NAME" ]]; then
         pactl set-default-source "$orig_source" 2>/dev/null || true
     fi
 
@@ -153,16 +271,108 @@ MOD_ID=$mod_id
 PID_MIC=$pid_mic
 PID_SYS=$pid_sys
 PID_OUT=$pid_out
+ORIG_SINK=$orig_sink
+MOVED_INPUTS="$moved_inputs"
 EOF
 
     if [[ -z "$pid_out" ]] || ! is_pid_alive "$pid_out"; then
         cmd_off >/dev/null 2>&1 || true
-        echo "Error: failed to start virtual mixed audio source." >&2
+        echo "Error: failed to start echo-free shared audio source." >&2
         return 1
     fi
 
-    echo "Mic + System Audio (Share) enabled."
-    notify "Chia sẻ âm thanh" "Đã bật 'Mic + System Audio (Share)'. Hãy chọn làm Micro trong cuộc gọi."
+    echo "Mic + Shared Audio (No Echo) enabled."
+    notify "Chia sẻ âm thanh (không vọng)" "Đã bật 'Mic + Shared Audio (No Echo)'. Chọn làm Micro trong cuộc gọi."
+}
+
+cmd_pick() {
+    if ! command -v rofi >/dev/null 2>&1; then
+        echo "Error: rofi is required for --pick." >&2
+        return 1
+    fi
+    local hw_sink share_id
+    hw_sink="$(find_hardware_sink || true)"
+    share_id="$(get_sink_id "$SHARE_SINK" || true)"
+    if [[ -z "$share_id" ]]; then
+        echo "Error: $SHARE_SINK not found." >&2
+        return 1
+    fi
+
+    python3 - "$SHARE_SINK" "$share_id" "$hw_sink" << 'PYEOF'
+import re
+import subprocess
+import sys
+
+share_sink, share_id, hw_sink = sys.argv[1], sys.argv[2], sys.argv[3]
+
+out = subprocess.run(["pactl", "list", "sink-inputs"], capture_output=True, text=True).stdout
+items = []
+cur = None
+for line in out.splitlines():
+    if line.startswith("Sink Input #"):
+        if cur is not None:
+            items.append(cur)
+        m = re.search(r"#(\d+)", line)
+        cur = {"id": m.group(1) if m else "", "sink": "", "props": {}}
+        continue
+    if cur is None:
+        continue
+    s = line.strip()
+    if s.startswith("Sink: "):
+        cur["sink"] = s.split(": ", 1)[1].strip()
+    elif " = " in s:
+        k, v = s.split(" = ", 1)
+        cur["props"][k.strip()] = v.strip().strip('"')
+if cur is not None:
+    items.append(cur)
+
+rows = []
+mapping = {}
+for it in items:
+    sid = it["id"]
+    node = it["props"].get("node.name", "")
+    if not sid or node.startswith("yusei_"):
+        continue
+    app = it["props"].get("application.name") or node or "App"
+    media = it["props"].get("media.name") or ""
+    in_share = (it["sink"] == share_id)
+    badge = "[Đang chia sẻ]" if in_share else "[Bình thường]"
+    label = f"{badge} #{sid} — {app}" + (f" ({media})" if media and media != app else "")
+    rows.append(label)
+    mapping[label] = (sid, in_share, app)
+
+if not rows:
+    subprocess.run([
+        "notify-send", "-a", "Screen Share Audio", "-i", "audio-volume-high",
+        "-u", "low", "-t", "3500",
+        "Chia sẻ âm thanh", "Hiện chưa có ứng dụng/tab nào đang phát âm thanh."
+    ], check=False)
+    sys.exit(0)
+
+sel = subprocess.run(
+    ["rofi", "-dmenu", "-i", "-p", "Chia sẻ âm thanh (không vọng)"],
+    input="\n".join(rows) + "\n",
+    capture_output=True,
+    text=True,
+).stdout.strip()
+
+if not sel or sel not in mapping:
+    sys.exit(0)
+
+sid, in_share, app = mapping[sel]
+if in_share:
+    target = hw_sink or "@DEFAULT_SINK@"
+    subprocess.run(["pactl", "move-sink-input", sid, target], check=False)
+    msg = f"Đã tách '{app}' về loa mặc định (ngừng chia sẻ)."
+else:
+    subprocess.run(["pactl", "move-sink-input", sid, share_sink], check=False)
+    msg = f"Đã đưa '{app}' vào luồng chia sẻ không vọng."
+
+subprocess.run([
+    "notify-send", "-a", "Screen Share Audio", "-i", "audio-volume-high",
+    "-u", "low", "-t", "3500", "Chia sẻ âm thanh", msg
+], check=False)
+PYEOF
 }
 
 case "${1:---status}" in
@@ -179,6 +389,9 @@ case "${1:---status}" in
             cmd_on
         fi
         ;;
+    --pick)
+        cmd_pick
+        ;;
     --status)
         if is_active; then
             echo "active"
@@ -187,10 +400,10 @@ case "${1:---status}" in
         fi
         ;;
     -h|--help)
-        echo "Usage: $(basename "$0") --on | --off | --toggle | --status"
+        echo "Usage: $(basename "$0") --on | --off | --toggle | --pick | --status"
         ;;
     *)
-        echo "Usage: $(basename "$0") --on | --off | --toggle | --status" >&2
+        echo "Usage: $(basename "$0") --on | --off | --toggle | --pick | --status" >&2
         exit 2
         ;;
 esac
